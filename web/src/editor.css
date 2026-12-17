@@ -37,6 +37,7 @@
 .stage { position: relative; width: min(100cqw, 100cqh * 9 / 16); aspect-ratio: 9 / 16; overflow: hidden; background: #000; }
 .stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .stage-caption { position: absolute; max-width: none; translate: -50% 0; pointer-events: none; }
+.stage-dark { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 .stage-safe { position: absolute; border: 1px dashed var(--torch); box-shadow: 0 0 0 2000px rgb(240 101 90 / .2); pointer-events: none; }
 .stage-safe span { position: absolute; left: 0; top: 0; padding: 1px 5px; background: rgb(0 0 0 / .7); color: var(--torch); font-size: 11px; }
 .player-note { position: absolute; left: 50%; bottom: 18px; translate: -50% 0; width: max-content; max-width: 90%; padding: 6px 12px; border-radius: var(--r); background: rgb(0 0 0 / .82); font-size: 13px; }
@@ -49,11 +50,28 @@
 .tl-ruler { position: relative; }
 .tl-mark { position: absolute; top: 0; padding-left: 4px; border-left: 1px solid #4a5158; height: 18px; font-size: 11px; line-height: 16px; color: var(--dim); }
 .tl-shot { position: absolute; bottom: 1px; height: 16px; padding-left: 4px; overflow: hidden; border-left: 2px solid var(--torch); background: #2a2721; font-size: 11px; line-height: 16px; color: var(--torch); }
+.tl-clips { display: flex; height: 32px; border-bottom: 1px solid var(--line); }
+.tl-razor, .tl-razor .clip { cursor: crosshair; }
+.tl-drop { position: absolute; inset-block: 0; width: 3px; background: var(--torch); z-index: 4; pointer-events: none; }
+.clip { position: absolute; top: 3px; height: 26px; min-height: 0; display: block; padding: 0; overflow: hidden; border: 1px solid #5d7287; border-radius: 3px; background: #2b3743; text-align: left; font-size: 11px; line-height: 24px; white-space: nowrap; cursor: grab; touch-action: none; }
+.clip:hover:not(:disabled) { background: #34424f; border-color: #8ea3b5; }
+.clip::before, .clip::after { content: ''; position: absolute; inset-block: 0; width: min(7px, 25%); cursor: ew-resize; z-index: 2; }
+.tl-razor .clip::before, .tl-razor .clip::after { cursor: crosshair; }
+.clip::before { left: 0; }
+.clip::after { right: 0; }
+.clip > span { position: relative; padding: 0 8px; }
+.clip-speed { background: #233f52; border-color: #69a9d8; }
+.clip-freeze { background: #3b3350; border-color: #b58be0; }
+.clip[aria-pressed='true'] { border-color: #fff; box-shadow: 0 0 0 1px #fff; color: var(--text); z-index: 3; }
+.clip-in, .clip-out { position: absolute; inset-block: 0; background: rgb(0 0 0 / .65); }
+.clip-in { left: 0; clip-path: polygon(0 0, 100% 0, 0 100%); }
+.clip-out { right: 0; clip-path: polygon(0 0, 100% 0, 100% 100%); }
 .tl-voice { display: flex; height: 46px; border-bottom: 1px solid var(--line); }
 .tl-mutevoice { padding: 2px 4px; font-size: 12px; min-height: 26px; }
 .tl-mutevoice[aria-pressed='true'] { color: var(--redstone); border-color: transparent; }
 .tl-strip { position: relative; overflow: hidden; }
 .tl-off { opacity: .35; }
+.tl-voicepart { position: absolute; top: 0; }
 .tl-voicewave { width: 100%; height: 30px; display: block; }
 .tl-voicewave path { fill: #7f8b94; }
 .tl-word { position: absolute; bottom: 1px; font-size: 11px; line-height: 14px; overflow: hidden; white-space: nowrap; }
@@ -63,8 +81,7 @@
 .tl-caption[aria-pressed='true'] { z-index: 1; }
 .tl-edits { position: absolute; left: 72px; top: 38px; bottom: 0; overflow: hidden; pointer-events: none; z-index: 2; }
 .tl-edits span { position: absolute; inset-block: 0; overflow: hidden; padding: 0 4px; font-size: 11px; line-height: 16px; white-space: nowrap; display: flex; align-items: flex-end; text-shadow: 0 0 3px #000, 0 0 2px #000; }
-.tl-edits .tl-taken { background: repeating-linear-gradient(135deg, rgb(240 101 90 / .34) 0 5px, rgb(20 22 26 / .6) 5px 10px); }
-.tl-edits .tl-speed { background: rgb(105 169 216 / .2); border-inline: 1px solid #69a9d8; }
+.tl-edits .tl-join { position: absolute; inset-block: 0; width: 1px; background: #8ea3b5; opacity: .55; }
 .tl-edits .tl-effect { border-inline: 1px solid #b58be0; background: rgb(181 139 224 / .12); padding-bottom: 16px; }
 .tl-edits .tl-range { border: 1px solid var(--grass); background: rgb(143 209 79 / .12); }
 .tl-lanes { display: flex; min-height: 90px; }

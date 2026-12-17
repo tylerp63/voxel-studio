@@ -13,7 +13,7 @@ function cue(id: string, frame: number, extra: Partial<Cue> = {}): Cue {
 }
 
 function timeline(cues: Cue[], frames = 300): Timeline {
-  return { version: 1, fps: 30, frames, voice, cues, importedFrom: null, captions: null, takes: [], shots: [], effects: [], pace: [] }
+  return { version: 1, fps: 30, frames, voice, cues, importedFrom: null, captions: null, takes: [], shots: [], effects: [], clips: [{ id: 'v1', start: 0, end: frames, rate: 1, hold: 0, fadeIn: 0, fadeOut: 0 }] }
 }
 
 describe('suggest', () => {

@@ -86,8 +86,9 @@ export function Field({ id, label, unit, value, min, max, slider, step, decimals
 
 const KIND_TEXT = { mc: 'Minecraft sound', el: 'Made with AI', clip: 'Recording from your original script', upload: 'Your file' } as const
 
-export function Inspector({ cue, fps, seconds, error, onChange, onPreview, onSwap, onDuplicate, onDelete }: {
+export function Inspector({ cue, where, fps, seconds, error, onChange, onPreview, onSwap, onDuplicate, onDelete }: {
   cue: Cue
+  where: string
   fps: number
   seconds: number | null
   error: string | null
@@ -123,7 +124,7 @@ export function Inspector({ cue, fps, seconds, error, onChange, onPreview, onSwa
 
       <div className="insp-group">
         <h3>Timing</h3>
-        <Field id="insp-start" label="Start" unit="s" value={roundTo(cue.frame / fps, 2)} min={0} max={3600} decimals={2}
+        <Field id="insp-start" label={`Start${where}`} unit="s" value={roundTo(cue.frame / fps, 2)} min={0} max={3600} decimals={2}
           onSet={v => onChange({ frame: v * fps })} />
         <Field id="insp-length" label="Length" unit="s" value={cue.dur ?? seconds ?? 0} min={0.05} max={600} slider={[0.05, 30]} step={0.01} decimals={2}
           disabled={natural} onSet={v => onChange({ dur: v })} onReset={reset('dur')}>

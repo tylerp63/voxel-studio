@@ -5,8 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from studio import captions, cues, jobs, media, pace, picture, shots, voice
+from studio import captions, cues, jobs, media, picture, shots, voice
 from studio.paths import DATA, sfx
+from studio.track import Track
 from tests.test_app import SLUG, opened, wait, web  # noqa: F401
 
 W, H = 270, 480
@@ -56,12 +57,11 @@ def test_cuts_and_speed_move_the_picture_and_the_sound_together(web):
     beep[int(1.5 * cues.SR):int(1.5 * cues.SR) + 480] = 0.8             # a click on video frame 90
     cues.write_wav(p.voice, beep)
     t = timeline(pace=[{"id": "a", "start": 10, "end": 20, "rate": 0}, {"id": "b", "start": 20, "end": 40, "rate": 2}])
-    clock = pace.Clock(t)
-    assert clock.frames == 20 + 20 + 40
+    assert Track(t).frames == 20 + 20 + 40
     out = frames(picture.make(p, t, cues.render(p, t, p.dir / "m.wav"), p.dir / "o.mp4"))
     was = (out.mean((1, 2, 3)) - frames(p.video)[0].mean()) / 1.5
     assert len(out) == 80
-    assert np.abs(was - np.r_[np.arange(20), 40 + np.arange(20) * 2, 80 + np.arange(40)]).max() < 1.6
+    assert np.abs(was - np.r_[np.arange(20), 40 + np.arange(20) * 2, 80 + np.arange(40)]).max() < 0.9
     mix = sfx.decode(p.dir / "m.wav")
     assert len(mix) == 80 * 800 and abs(np.argmax(np.abs(mix) > 0.3) / cues.SR - 50 / 60) < 0.002
 
@@ -70,8 +70,89 @@ def test_a_sound_in_a_cut_is_dropped_and_one_after_it_moves(web):
     p = web.p
     src = {"kind": "mc", "path": sfx._all_sounds()[0]}
     t = cues.Timeline(frames=60, voice={"kind": "none"}, cues=[{"id": "in", "frame": 12, "dur": 0.1, "source": src}, {"id": "after", "frame": 40, "dur": 0.1, "source": src}], pace=[{"id": "a", "start": 10, "end": 20, "rate": 0}])
-    e = cues.events(p, t, pace.Clock(t))
+    e = cues.events(p, t, Track(t))
     assert [round(x["sec"], 3) for x in e] == [1.0]
+
+
+def clip(id, start, end, **k):
+    return {"id": id, "start": start, "end": end, **k}
+
+
+def shown(p, t):
+    """Which frame of the original each frame of the result is."""
+    out = frames(picture.make(p, t, cues.render(p, t, p.dir / "m.wav"), p.dir / "o.mp4"))
+    return (out.mean((1, 2, 3)) - frames(p.video)[0].mean()) / 1.5
+
+
+def test_clips_play_in_their_new_order_with_copies_and_a_freeze_frame(web):
+    p = web.p
+    film(p.video, "color=c=black")
+    beep = np.zeros(cues.SR * 2)
+    beep[int(1.5 * cues.SR):int(1.5 * cues.SR) + 480] = 0.8             # a click on video frame 90
+    cues.write_wav(p.voice, beep)
+    t = timeline(clips=[clip("b", 40, 50), clip("a", 0, 10), clip("h", 10, 11, hold=8), clip("c", 10, 20, rate=0.5), clip("b2", 40, 50)])
+    want = np.r_[80:100, 0:20, np.full(16, 20), 20 + np.arange(40) // 2, 80:100]
+    got = shown(p, t)
+    assert len(got) == len(want) and [x for x in zip(range(len(want)), want, got.round(1)) if abs(x[1] - x[2]) > 0.9] == []
+    mix = np.abs(sfx.decode(p.dir / "m.wav"))
+    starts = [i for i in np.flatnonzero(mix > 0.3) if not (mix[max(0, i - 2400):i] > 0.3).any()]
+    assert len(mix) == len(want) * 800 and np.allclose(np.array(starts) / cues.SR, [10 / 60, 106 / 60], atol=0.002)
+
+
+def test_fades_go_to_black_and_silence_and_leave_the_rest_alone(web):
+    p = web.p
+    solid(p.video, "white", 120)
+    cues.write_wav(p.voice, np.sin(np.arange(cues.SR * 2) * 0.1) * 0.5)
+    t = timeline(clips=[clip("a", 0, 30, fadeOut=0.2), clip("b", 30, 60, fadeIn=0.2)])
+    light = frames(picture.make(p, t, cues.render(p, t, p.dir / "m.wav"), p.dir / "o.mp4")).mean((1, 2, 3))
+    assert light[:48].min() > 250 and light[73:].min() > 250 and light[59:61].min() < 25 and light[60] < 5
+    assert (np.diff(light[48:60]) < 0).all() and (np.diff(light[60:72]) > 0).all()
+    mix = np.abs(sfx.decode(p.dir / "m.wav"))
+    assert mix[cues.SR - 200:cues.SR + 200].max() < 0.02 and mix[:cues.SR // 2].max() > 0.2
+
+
+def test_a_sound_comes_along_with_every_clip_that_shows_it_and_stops_with_it(web):
+    src = {"kind": "mc", "path": sfx._all_sounds()[0]}
+    t = cues.Timeline(frames=60, voice={"kind": "none"}, cues=[{"id": "x", "frame": 28, "dur": 1, "source": src}], clips=[clip("a", 20, 30), clip("b", 0, 30), clip("c", 30, 60)])
+    e = cues.events(web.p, t, Track(t))
+    assert [(round(x["sec"], 3), round(len(x["audio"]) / cues.SR, 3)) for x in e] == [(round(8 / 30, 3), round(2 / 30, 3)), (round(38 / 30, 3), 1)]
+
+
+def test_a_sound_right_at_a_freeze_frame_starts_as_the_picture_stops(web):
+    src = {"kind": "mc", "path": sfx._all_sounds()[0]}
+    t = cues.Timeline(frames=60, voice={"kind": "none"}, cues=[{"id": "x", "frame": 20, "dur": 0.2, "source": src}, {"id": "y", "frame": 23, "dur": 0.2, "source": src}],
+                      clips=[clip("a", 0, 20), clip("h", 20, 21, hold=30), clip("b", 20, 60)])
+    assert [round(x["sec"], 3) for x in cues.events(web.p, t, Track(t))] == [round(20 / 30, 3), round(53 / 30, 3)]
+
+
+def test_zooms_and_captions_follow_a_moved_clip(web):
+    p = web.p
+    solid(p.video, "red", 120)
+    solid(p.clean, "blue", 120)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(p.clean), "-vf", "drawbox=85:40:100:100:white:fill,format=yuvj420p", "-color_range", "pc", "-colorspace", "bt470bg", str(p.dir / "box.mp4")], check=True)
+    os.replace(p.dir / "box.mp4", p.clean)
+    t = timeline(clips=[clip("b", 30, 60), clip("a", 0, 30)], effects=[{"id": "z", "kind": "zoom", "start": 40, "end": 50, "amount": 0.5}],
+                 captions={"y": 1200, "size": 10, "items": [{"id": "a", "s": 0.5, "e": 1.0, "text": "HI YOU"}]})
+    out = frames(picture.make(p, t, silent(p), p.dir / "o.mp4"))
+    lit = [(f[290:330].min(-1) > 200).any() for f in out]
+    box = (out[:, :200].min(-1) > 128).mean((1, 2))
+    assert list(np.flatnonzero(lit)) == list(range(90, 120))
+    assert list(np.flatnonzero(np.abs(box - box[0]) > box[0] * 0.02))[0] in range(20, 24) and np.abs(box[41:] - box[0]).max() < box[0] * 0.02
+
+
+def test_an_older_file_opens_with_its_cuts_as_clips_and_a_split_alone_changes_nothing(web):
+    t = timeline(pace=[{"id": "a", "start": 0, "end": 10, "rate": 0}, {"id": "b", "start": 20, "end": 40, "rate": 2}])
+    assert [(c.start, c.end, c.rate) for c in t.clips] == [(10, 20, 1), (20, 40, 2), (40, 60, 1)] and "pace" not in t.model_dump()
+    assert timeline().plain and timeline(clips=[clip("a", 0, 7), clip("b", 7, 60)]).plain
+    assert not timeline(clips=[clip("b", 7, 60), clip("a", 0, 7)]).plain
+    o = opened(web)
+    assert [(c["start"], c["end"]) for c in o["timeline"]["clips"]] == [(0, o["timeline"]["frames"])]
+
+
+@pytest.mark.parametrize("bad", [[], [clip("a", 0, 61)], [clip("a", 5, 5)], [clip("a", 0, 60), clip("a", 0, 60)], [clip("a", 0, 10)], [clip("a", 0, 60, rate=4)], [clip("a", 0, 60, hold=5)]])
+def test_impossible_clips_are_refused(bad):
+    with pytest.raises(ValueError):
+        timeline(clips=bad)
 
 
 def test_a_zoom_is_closest_in_the_middle_and_leaves_other_frames_alone(web):
@@ -196,7 +277,7 @@ def test_a_shot_is_not_rendered_while_the_card_is_busy_or_when_the_scene_changed
 
 def test_a_check_copy_is_small_and_has_the_edits(web):
     o = opened(web)
-    tag = web.put(f"/api/projects/{SLUG}/timeline", json=o["timeline"] | {"pace": [{"id": "a", "start": 0, "end": 30, "rate": 0}]}, headers={"If-Match": o["etag"]}).json()["etag"]
+    tag = web.put(f"/api/projects/{SLUG}/timeline", json=o["timeline"] | {"clips": [{"id": "a", "start": 30, "end": 60}]}, headers={"If-Match": o["etag"]}).json()["etag"]
     j = wait(web, web.post(f"/api/projects/{SLUG}/check", headers={"If-Match": tag}))
     assert j["state"] == "done", j
     assert web.get(j["result"]).status_code == 200
@@ -205,7 +286,7 @@ def test_a_check_copy_is_small_and_has_the_edits(web):
 
 
 @pytest.mark.parametrize("bad", [{"pace": [{"id": "a", "start": 0, "end": 55, "rate": 0}]}, {"pace": [{"id": "a", "start": 0, "end": 20, "rate": 0}, {"id": "b", "start": 10, "end": 30, "rate": 2}]}, {"pace": [{"id": "a", "start": 0, "end": 9, "rate": 0.1}]}])
-def test_impossible_pacing_is_refused(bad):
+def test_impossible_edits_of_an_older_file_are_refused(bad):
     with pytest.raises(ValueError):
         timeline(**bad)
 
@@ -258,6 +339,7 @@ def test_looking_at_the_voice_script_never_writes_a_file(spoken):
 
 def test_a_30_fps_video_keeps_its_length_and_its_own_frames_around_a_new_shot(web):
     p = web.p
+    (DATA / "shots" / SLUG).mkdir(parents=True, exist_ok=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=black:s={W}x{H}:r=30", "-frames:v", "60", "-vf", "format=yuvj420p", "-color_range", "pc", "-colorspace", "bt470bg", str(p.video)], check=True)
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=red:s={W}x{H}:r=30", "-frames:v", "10", "-vf", "format=yuvj420p", "-color_range", "pc", "-colorspace", "bt470bg", str(DATA / "shots" / SLUG / "red30.mp4")], check=True)
     t = timeline(shots=[{"start": 40, "end": 50, "clean": False, "file": "red30.mp4"}], pace=[{"id": "a", "start": 0, "end": 10, "rate": 0}], effects=[])

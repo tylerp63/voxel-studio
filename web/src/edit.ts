@@ -77,6 +77,19 @@ export function duplicateCues(t: Timeline, ids: ReadonlySet<string>, lengthOf: (
   return [{ ...t, cues }, made]
 }
 
+/** Copies, with the first of them at this frame. */
+export function pasteCues(t: Timeline, copied: Cue[], frame: number, lengthOf: (c: Cue) => number): [Timeline, string[]] {
+  const cues = [...t.cues]
+  const first = Math.min(...copied.map(c => c.frame))
+  const made = copied.map(c => {
+    const at = Math.min(t.frames - 1, frame + c.frame - first)
+    const copy = { ...c, id: newId(), frame: at, lane: freeLane(cues, at, lengthOf(c), lengthOf, c.lane) }
+    cues.push(copy)
+    return copy.id
+  })
+  return [{ ...t, cues }, made]
+}
+
 /** The nearest snap point within reach, or the value itself. */
 export function snap(value: number, points: number[], reach: number): number {
   let best = value
@@ -91,13 +104,13 @@ export function snap(value: number, points: number[], reach: number): number {
 const MIN_SECONDS = 0.02
 const MAX_SECONDS = 600
 
-/** Drag the left edge: the sound starts later, and what you still hear stays where it was. */
-export function trimStart(c: Cue, seconds: number, deltaSeconds: number, t: Pick<Timeline, 'fps' | 'frames'>): Partial<Cue> {
+/** Drag the left edge: the sound starts later, and what you still hear stays where it was. rate: the speed of the picture there. */
+export function trimStart(c: Cue, seconds: number, deltaSeconds: number, t: Pick<Timeline, 'fps' | 'frames'>, rate = 1): Partial<Cue> {
   const { fps } = t
-  const least = Math.max(-c.offset, -c.frame / fps, c.dur === null ? -Infinity : c.dur - MAX_SECONDS)
-  const most = Math.max(0, Math.min(seconds - MIN_SECONDS, (t.frames - 1 - c.frame) / fps, MAX_SECONDS - c.offset))
+  const least = Math.max(-c.offset, -c.frame / fps / rate, c.dur === null ? -Infinity : c.dur - MAX_SECONDS)
+  const most = Math.max(0, Math.min(seconds - MIN_SECONDS, (t.frames - 1 - c.frame) / fps / rate, MAX_SECONDS - c.offset))
   const d = Math.min(Math.max(deltaSeconds, least), most)
-  return { frame: c.frame + d * fps, offset: Math.max(0, c.offset + d), dur: c.dur === null ? null : c.dur - d }
+  return { frame: c.frame + d * fps * rate, offset: Math.max(0, c.offset + d), dur: c.dur === null ? null : c.dur - d }
 }
 
 /** Drag the right edge. Going back to the natural length forgets the trim. */

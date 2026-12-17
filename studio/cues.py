@@ -12,8 +12,8 @@ from typing import Annotated, Literal, Union
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import pace
 from .paths import DATA, NotFound, Project, inside, project, sfx
+from .track import FPS, Track
 
 SR = 48000
 
@@ -138,18 +138,42 @@ class Effect(Strict):
     amount: float = Field(gt=0, le=1)                  # zoom 0.2: 20 % closer. shake 0.02: up to 2 % of the width
 
 
-class Pace(Strict):
-    """A part of the video that is taken out (rate 0) or played at another speed. Nothing else on the timeline moves."""
+class Clip(Strict):
+    """A part of the original video. The finished video is the clips one after another.
+    Everything else on the timeline stays tied to the original video, so it moves with the clip that shows it."""
     id: Id
-    start: int = Field(ge=0, le=200_000)               # timeline frames, end not included
+    start: int = Field(ge=0, le=200_000)               # timeline frames of the original, end not included
     end: int = Field(gt=0, le=200_000)
-    rate: float = Field(ge=0, le=3)
+    rate: float = Field(1.0, ge=0.5, le=3)
+    hold: int = Field(0, ge=0, le=18_000)              # above 0: a freeze frame. `start` stands still for this many timeline frames
+    fadeIn: float = Field(0.0, ge=0, le=5)             # seconds, from black and silence
+    fadeOut: float = Field(0.0, ge=0, le=5)
+
+    @property
+    def length(self) -> float:
+        """In timeline frames of the finished video."""
+        return self.hold or (self.end - self.start) / self.rate
 
     @model_validator(mode="after")
-    def known_rate(self):
-        if 0 < self.rate < 0.5:
-            raise ValueError("a speed must be 0.5 to 3, or 0 to take the part out")
+    def makes_sense(self):
+        if self.end <= self.start:
+            raise ValueError("a clip is empty")
+        if self.hold and (self.end != self.start + 1 or self.rate != 1):
+            raise ValueError("a freeze frame shows one frame at normal speed")
         return self
+
+
+def clips_before(frames, pace: list) -> list[dict]:
+    """Until December 2026 a file had a list of cuts (rate 0) and speed changes instead of clips."""
+    out, here = [], 0
+    for x in [*sorted(pace, key=lambda x: x["start"]), {"start": frames, "end": frames, "rate": 0}]:
+        if x["start"] < here or x["end"] > frames:
+            raise ValueError("two cuts or speed changes overlap, or one runs past the end of the video")
+        for a, b, rate in ((here, x["start"], 1), (x["start"], x["end"], x["rate"])):
+            if b > a and rate:
+                out.append({"id": f"v{len(out) + 1}", "start": a, "end": b, "rate": rate})
+        here = x["end"]
+    return out
 
 
 class Timeline(Strict):
@@ -164,25 +188,43 @@ class Timeline(Strict):
     takes: list[Take] = Field([], max_length=500)
     shots: list[Shot] = Field([], max_length=1000)
     effects: list[Effect] = Field([], max_length=60)
-    pace: list[Pace] = Field([], max_length=200)
+    clips: list[Clip] = Field(min_length=1, max_length=400)   # an older file gets one clip with the whole video
+
+    @model_validator(mode="before")
+    @classmethod
+    def from_an_older_file(cls, v):
+        if not isinstance(v, dict) or "clips" in v:
+            return v
+        try:
+            return {k: x for k, x in v.items() if k != "pace"} | {"clips": clips_before(v["frames"], v.get("pace") or [])}
+        except (KeyError, TypeError, AttributeError):
+            return v                                    # the checks of each field say what is wrong
+
+    @property
+    def plain(self) -> bool:
+        """The whole video, untouched. Splitting it and leaving all the parts in place changes nothing."""
+        c = self.clips
+        return c[0].start == 0 and c[-1].end == self.frames and all(x.end == y.start for x, y in zip(c, c[1:])) \
+            and not any(x.rate != 1 or x.hold or x.fadeIn or x.fadeOut for x in c)
 
     @model_validator(mode="after")
     def unique_ids(self):
-        if len({c.id for c in self.cues}) != len(self.cues):
-            raise ValueError("two sounds share an id")
+        for what, items in (("sounds", self.cues), ("clips", self.clips)):
+            if len({x.id for x in items}) != len(items):
+                raise ValueError(f"two {what} share an id")
         return self
 
     @model_validator(mode="after")
     def edits_fit(self):
-        for what, ranges in (("shots", [(x.start, x.end, x.clean) for x in self.shots]), ("speed changes or cuts", [(x.start, x.end, 0) for x in self.pace])):
-            ranges = sorted(ranges, key=lambda r: (r[2], r[0]))
-            if any(a >= b for a, b, _ in ranges) or any(x[2] == y[2] and y[0] < x[1] for x, y in zip(ranges, ranges[1:])):
-                raise ValueError(f"two {what} overlap, or one is empty")
-        if any(x.end > self.frames for x in self.pace) or any(x.start >= x.end for x in self.effects):
+        shots = sorted(self.shots, key=lambda x: (x.clean, x.start))
+        if any(x.start >= x.end for x in shots) or any(x.clean == y.clean and y.start < x.end for x, y in zip(shots, shots[1:])):
+            raise ValueError("two shots overlap, or one is empty")
+        if any(x.end > self.frames for x in self.clips) or any(x.start >= x.end for x in self.effects):
             raise ValueError("an edit is empty or runs past the end of the video")
-        gone = sum(x.end - x.start for x in self.pace if x.rate == 0)
-        if gone and gone > self.frames - self.fps:
-            raise ValueError("the cuts must leave at least one second of video")
+        if not self.plain and sum(c.length for c in self.clips) < self.fps - 1e-6:
+            raise ValueError("at least one second of video must stay")
+        if sum(c.length for c in self.clips) > 200_000:
+            raise ValueError("the edited video is too long")
         if len({x.line for x in self.takes}) != len(self.takes):
             raise ValueError("a line can only have one new take in use")
         return self
@@ -291,29 +333,33 @@ def write_wav(out: Path, x: np.ndarray) -> Path:
 BED = 3.0   # seconds. A longer sound is a bed (wind, music) and follows the new length; a shorter one rings out as it is
 
 
-def events(p: Project, t: Timeline, clock: "pace.Clock") -> list[dict]:
-    """The sounds at their place in the finished video."""
+def events(p: Project, t: Timeline, track: "Track") -> list[dict]:
+    """The sounds at their place in the finished video. A clip that is shown twice brings its sounds twice."""
     out = []
     for c in t.cues:
         if c.mute:
             continue
         x = shape_audio(p, c)
         loud = c.level / max(1e-6, np.abs(x).max())
-        at = c.frame / t.fps
-        if t.pace:
-            end = at + len(x) / SR
-            skip = clock.next_kept(at) - at
-            if at + skip >= min(end, clock.seconds_in):
-                continue                                # all of it was inside a part that is gone
-            want = clock.out(min(end, clock.seconds_in)) - clock.out(at + skip) + max(0, end - clock.seconds_in)
+        at, seconds = c.frame / t.fps, len(x) / SR
+        for run in track.runs:
+            begins = run.start(at)
+            if begins is None or begins[0] >= at + seconds:
+                continue                                # this stretch shows nothing of it
+            first, place = begins
+            skip, end, y = first - at, at + seconds, x
             changes = {"offset": min(600, c.offset + skip), "dur": c.dur - skip if c.dur else None} if skip else {}
-            left = len(x) / SR - skip
-            if len(x) > BED * SR and abs(want - left) > 0.01 and (want < left or c.dur):
-                changes |= {"dur": min(600, want), "fadeOut": min(want, max(c.fadeOut, 0.08))}
+            left = want = seconds - skip
+            last = run is track.runs[-1]
+            if seconds > BED:
+                want = run.out(min(end, run.b)) - place + (max(0, end - run.b) if last else 0)
+            if not last:                                # what comes next is from another place: the sound stops with its picture
+                want = min(want, (run.at + run.frames) / run.fps - place)
+            if abs(want - left) > 0.01 and (want < left or c.dur):
+                changes |= {"dur": min(600, max(0.01, want)), "fadeOut": min(want, max(c.fadeOut, 0.08))}
             if changes:
-                x = shape_audio(p, c.model_copy(update=changes))
-            at = clock.out(at + skip)
-        out.append({"audio": x * loud, "sec": at, "duck": False if c.duck >= 1 else c.duck or 1e-9})
+                y = shape_audio(p, c.model_copy(update=changes))
+            out.append({"audio": y * loud, "sec": place, "duck": False if c.duck >= 1 else c.duck or 1e-9})
     return out
 
 
@@ -321,19 +367,21 @@ def render(p: Project, t: Timeline, out: Path) -> Path:
     """The final mix as a WAV, through the engine's own mixer."""
     out.parent.mkdir(parents=True, exist_ok=True)
     from . import media                                # it needs this module first
-    clock = pace.Clock(t, media.probe(p.video)["fps"] if p.video.is_file() else pace.FPS)
-    sounds = events(p, t, clock)
+    track = Track(t, media.probe(p.video)["fps"] if p.video.is_file() else FPS)
+    sounds = events(p, t, track)
     base = None if t.voice.mute else voice_file(p, t)
-    paced = base and t.pace
-    if paced:
-        base = write_wav(out.with_name(f"{out.stem}-voice.wav"), clock.audio(decode(base), SR, tempo))
+    edited = base and not t.plain
+    if edited:
+        base = write_wav(out.with_name(f"{out.stem}-voice.wav"), track.voice(decode(base), SR, tempo))
     try:
         if t.voice.kind == "lockedMix" and base and not sounds and t.voice.gain == 1:
-            return Path(shutil.copy(base, out))         # already mastered: a second limiter would change it
-        return sfx.mix_audio(base, sounds, out, sr=SR, fps=t.fps, voice_gain=t.voice.gain, duration_sec=clock.seconds_out)
+            shutil.copy(base, out)                      # already mastered: a second limiter would change it
+        else:
+            sfx.mix_audio(base, sounds, out, sr=SR, fps=t.fps, voice_gain=t.voice.gain, duration_sec=track.seconds_out)
     finally:
-        if paced:
+        if edited:
             base.unlink(missing_ok=True)
+    return write_wav(out, track.fade(sfx.decode(out, SR), SR)) if track.fades else out
 
 
 def load(p: Project) -> Timeline:

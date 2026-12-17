@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api.ts'
-import { clock } from '../edit.ts'
+import { stamp } from '../clips.ts'
 import type { Line, Lines, Take, Timeline } from '../types.ts'
 import type { Task } from '../useTask.ts'
 import { Ask } from './Ask.tsx'
@@ -40,7 +40,7 @@ export function Voice({ slug, timeline, task, onShow, onSpeak, onUse }: {
             return (
               <li key={l.line}>
                 <button type="button" className="side-row" aria-expanded={open === l.line} onClick={() => { setOpen(open === l.line ? null : l.line); onShow(l.s) }}>
-                  <span className="num dim">{clock(l.s)}</span><span className="side-text side-wrap">{take?.text ?? l.text}</span>{take && <span className="side-good side-small">new</span>}
+                  <span className="num dim">{stamp(timeline, l.s)}</span><span className="side-text side-wrap">{take?.text ?? l.text}</span>{take && <span className="side-good side-small">new</span>}
                 </button>
                 {open === l.line && (
                   <Edit line={l} take={take} canSpeak={got.why === null} captionsOn={timeline.captions !== null} task={task}

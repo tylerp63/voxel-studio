@@ -5,7 +5,7 @@ import type { Cue, Timeline } from './types.ts'
 import { softLimit } from './engine.ts'
 
 const cue = (id: string, frame: number, more: Partial<Cue> = {}): Cue => ({ ...DEFAULT_CUE, id, frame, lane: 0, source: { kind: 'mc', path: 'a/b.ogg' }, ...more })
-const line = (...cues: Cue[]): Timeline => ({ version: 1, fps: 30, frames: 900, voice: { kind: 'voice', gain: 1, mute: false }, cues, importedFrom: null, captions: null, takes: [], shots: [], effects: [], pace: [] })
+const line = (...cues: Cue[]): Timeline => ({ version: 1, fps: 30, frames: 900, voice: { kind: 'voice', gain: 1, mute: false }, cues, importedFrom: null, captions: null, takes: [], shots: [], effects: [], clips: [{ id: 'v1', start: 0, end: 900, rate: 1, hold: 0, fadeIn: 0, fadeOut: 0 }] })
 const ten = () => 10
 
 describe('undo', () => {

@@ -1,6 +1,7 @@
 /** Local edit checks. Nothing here spends credits or re-renders the picture. */
+import { trackOf } from './clips.ts'
 import { patchCues, removeCues } from './edit.ts'
-import { nextKept, pauses, spoken } from './pacing.ts'
+import { pauses, spoken } from './pacing.ts'
 import type { Cue, Source, Timeline, Word } from './types.ts'
 
 export type Apply =
@@ -9,7 +10,7 @@ export type Apply =
 
 export interface Suggestion {
   id: string
-  /** Where Show me puts the playhead, in seconds. */
+  /** Where Show me puts the playhead, in seconds of the finished video. */
   at: number
   title: string
   detail: string
@@ -35,9 +36,10 @@ function sourceKey(s: Source): string {
 export function suggest(timeline: Timeline, words: Word[]): Suggestion[] {
   const { fps, frames } = timeline
   const live = timeline.cues.filter(c => !c.mute)
-  const cards: Suggestion[] = []
+  const cards: Suggestion[] = []                        // at: original seconds, until the pauses
+  const track = trackOf(timeline)
 
-  if (!live.some(c => c.frame / fps < HOOK)) {
+  if (!live.some(c => (track.place(c.frame / fps) ?? HOOK) < HOOK)) {
     const locked = timeline.voice.kind === 'lockedMix'
     cards.push({
       id: 'quiet-open',
@@ -128,20 +130,25 @@ export function suggest(timeline: Timeline, words: Word[]): Suggestion[] {
     }
   }
 
+  // nothing to say about a part that is taken out
+  const shown = cards.flatMap(c => {
+    const at = c.id === 'quiet-open' ? 0 : track.place(c.at)
+    return at === null ? [] : [{ ...c, at }]
+  })
+
   const gaps = pauses(timeline, words, GAP).sort((a, b) => b.len - a.len)
   for (const gap of gaps.slice(0, 4).sort((a, b) => a.at - b.at)) {
-    cards.push({
+    shown.push({
       id: `gap:${gap.at.toFixed(2)}`,
       at: gap.at,
       title: 'A long pause in the voice',
-      detail: `No word for ${gap.len.toFixed(1)} seconds. You can trim it in the Pacing tab.`,
+      detail: `No word for ${gap.len.toFixed(1)} seconds. You can trim it in the Clips tab.`,
       apply: null,
       cueIds: [],
     })
   }
 
-  // nothing to say about a part that is taken out
-  return cards.filter(c => c.id === 'quiet-open' || nextKept(timeline, c.at) === c.at)
+  return shown
 }
 
 export function applySuggestion(timeline: Timeline, suggestion: Suggestion): Timeline {

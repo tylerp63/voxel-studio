@@ -1,9 +1,16 @@
 import { api } from './api.ts'
-import { nextKept } from './pacing.ts'
+import { trackOf } from './clips.ts'
+import type { Part, Track } from './clips.ts'
+import { stretch } from './stretch.ts'
 import type { Cue, OpenProject, Shape, Timeline } from './types.ts'
 
 const ENV_RATE = 100
 const HEADROOM = 4
+const CLICK = 0.005
+/** A sound that stops early fades out in this time, as in studio/cues.py. */
+const TAIL = 0.08
+/** Sped-up pieces of voice that are kept. */
+const SPED_UP = 60
 const FIRST_LOOK = 160
 /** Wait this long after an edit before asking for sounds, so a drag asks once and not at every step. */
 const SETTLE_MS = 80
@@ -31,26 +38,30 @@ export function peaksOf(x: Float32Array, buckets: number): Float32Array {
 export interface Sound { buffer: AudioBuffer; peaks: Float32Array }
 type Entry = { state: 'loading'; done: Promise<Sound | null> } | { state: 'ready'; sound: Sound } | { state: 'failed'; error: string }
 interface Playing { source: AudioBufferSourceNode; gain: GainNode }
+/** What is on screen: which part, which second of the original video, and how light it is (0: black). */
+export interface Spot { index: number; part: Part; second: number; light: number }
+export type Ticker = (time: number, playing: boolean, spot: Spot) => void
 
 /**
- * Plays the timeline. The audio clock is the only clock: the video and the playhead follow `time`.
+ * Plays the edited video: every time here is in finished seconds. The audio clock is the only clock: the video and the playhead follow `time`.
  * The server builds each sound with the exporter's code; here it only gets its volume, its ducking and the limiter.
  */
 export class Engine {
   readonly slug: string
-  readonly duration: number
   private ctx = new AudioContext({ sampleRate: 48000 })
   private timeline: Timeline
   private cache = new Map<string, Entry>()
   private base: Sound | null = null
   private speech = new Float32Array(0)
+  private spedUp = new Map<string, AudioBuffer>()
 
+  private fade: GainNode
   private sfxBus: GainNode
   private voiceGain: GainNode
   private solo: GainNode
-  private live = new Map<string, Playing>()
+  private live = new Map<string, Playing[]>()
   private buses = new Map<number, GainNode>()
-  private voice: AudioBufferSourceNode | null = null
+  private voice: AudioBufferSourceNode[] = []
   private soloSource: AudioBufferSourceNode | null = null
   private asked = 0
   private voiceAsked = 0
@@ -64,13 +75,14 @@ export class Engine {
   private version = 0
   private notifyTimer = 0
   private listeners = new Set<() => void>()
-  private tickers = new Set<(time: number, playing: boolean) => void>()
+  private tickers = new Set<Ticker>()
 
   constructor(p: OpenProject) {
     this.slug = p.slug
     this.timeline = p.timeline
-    this.duration = p.timeline.frames / p.timeline.fps
-    const out = this.limiter(this.ctx.destination)
+    this.fade = new GainNode(this.ctx)
+    this.fade.connect(this.ctx.destination)
+    const out = this.limiter(this.fade)
     this.sfxBus = this.limiter(out)
     this.voiceGain = new GainNode(this.ctx, { gain: p.timeline.voice.mute ? 0 : p.timeline.voice.gain })
     this.voiceGain.connect(out)
@@ -89,6 +101,7 @@ export class Engine {
     if (mine !== this.voiceAsked) return
     this.base = { buffer, peaks: peaksOf(buffer.getChannelData(0), 6000) }
     this.speech = Float32Array.from(speech)
+    this.spedUp.clear()
     this.restart()
     this.notify()
   }
@@ -111,9 +124,9 @@ export class Engine {
   }
   getVersion = () => this.version
 
-  onTick(f: (time: number, playing: boolean) => void): () => void {
+  onTick(f: Ticker): () => void {
     this.tickers.add(f)
-    f(this.time, this.playing)
+    f(this.time, this.playing, this.spot(this.time))
     return () => void this.tickers.delete(f)
   }
 
@@ -128,6 +141,10 @@ export class Engine {
   }
   seconds(c: Shape): number | null { return this.sound(c)?.buffer.duration ?? c.dur }
   get pending(): number { return this.timeline.cues.filter(c => this.cache.get(shapeKey(c))?.state === 'loading').length }
+
+  get track(): Track { return trackOf(this.timeline) }
+  get duration(): number { return this.track.seconds }
+  private spot(t: number): Spot { return { ...this.track.locate(t), light: this.track.light(t) } }
 
   get time(): number {
     if (!this.playing) return this.from
@@ -144,11 +161,11 @@ export class Engine {
 
   private begin(): void {
     this.stopSolo()
-    this.from = nextKept(this.timeline, this.from)
-    if (this.from >= this.duration - 0.01) this.from = nextKept(this.timeline, 0)
+    if (this.from >= this.duration - 0.01) this.from = 0
     this.playing = true
     this.startedAt = this.ctx.currentTime + 0.05
     this.startVoice()
+    this.startFades()
     for (const c of this.timeline.cues) this.startCue(c)
     this.loop()
     this.notify()
@@ -196,7 +213,7 @@ export class Engine {
       if (!this.playing) continue
       const p = this.live.get(c.id)
       if (p && o && sameExceptLevel(o, c)) {
-        p.gain.gain.setTargetAtTime(c.level, this.ctx.currentTime, 0.01)
+        for (const x of p) x.gain.gain.setTargetAtTime(c.level, this.ctx.currentTime, 0.01)
       } else {
         this.stopCue(c.id)
         this.startCue(c)
@@ -205,10 +222,11 @@ export class Engine {
     for (const id of old.keys()) this.stopCue(id)
     clearTimeout(this.settle)
     this.settle = window.setTimeout(() => this.loadMissing(), SETTLE_MS)
-    if (before.voice !== next.voice) {
-      this.voiceGain.gain.value = next.voice.mute ? 0 : next.voice.gain
-      this.restart()                                      // muting the voice also stops the ducking
-    }
+    if (before.voice !== next.voice) this.voiceGain.gain.value = next.voice.mute ? 0 : next.voice.gain
+    const other = before.clips !== next.clips && playsLike(trackOf(before)) !== playsLike(this.track)      // a split alone is not heard
+    if (other) this.from = Math.min(this.from, this.duration)
+    if (this.playing && (other || before.voice !== next.voice)) this.restart()                             // muting the voice also stops the ducking
+    else if (other) this.tick()
   }
 
   // ---- inside
@@ -253,14 +271,56 @@ export class Engine {
     return input
   }
 
-  /** Timeline second -> audio clock. */
+  /** Finished second -> audio clock. */
   private when(t: number): number { return this.startedAt + t - this.from }
 
   private startVoice(): void {
-    if (!this.base || this.from >= this.base.buffer.duration) return
-    this.voice = new AudioBufferSourceNode(this.ctx, { buffer: this.base.buffer })
-    this.voice.connect(this.voiceGain)
-    this.voice.start(this.startedAt, this.from)
+    if (!this.base) return
+    for (const p of this.track.parts) {
+      const past = Math.max(0, this.from - p.at)
+      const buffer = this.base.buffer
+      if (p.hold || past >= p.len || p.a >= buffer.duration) continue
+      const source = new AudioBufferSourceNode(this.ctx, { buffer: p.rate === 1 ? buffer : this.faster(buffer, p) })
+      const join = new GainNode(this.ctx)
+      const [begin, end] = [this.when(p.at + past), this.when(p.at + p.len)]
+      if (p.at + past > 0) join.gain.setValueAtTime(0, begin).linearRampToValueAtTime(1, begin + CLICK)       // no click where two parts meet
+      join.gain.setValueAtTime(1, Math.max(begin + CLICK, end - CLICK)).linearRampToValueAtTime(0, Math.max(begin + CLICK, end) + 1e-4)
+      source.connect(join).connect(this.voiceGain)
+      source.start(begin, past + (p.rate === 1 ? p.a : 0), p.len - past)
+      this.voice.push(source)
+    }
+  }
+
+  private faster(x: AudioBuffer, p: Part): AudioBuffer {
+    const key = `${p.a} ${p.b} ${p.rate}`
+    const known = this.spedUp.get(key)
+    if (known) return known
+    const y = stretch(x.getChannelData(0).subarray(Math.round(p.a * x.sampleRate), Math.round(p.b * x.sampleRate)), p.rate)
+    const made = new AudioBuffer({ length: y.length, sampleRate: x.sampleRate })
+    made.copyToChannel(y, 0)
+    if (this.spedUp.size >= SPED_UP) this.spedUp.clear()
+    this.spedUp.set(key, made)
+    return made
+  }
+
+  private startFades(): void {
+    const { gain } = this.fade
+    gain.setValueAtTime(this.track.light(this.from), this.startedAt)
+    for (const f of this.track.fades) {
+      if (f.at + f.len <= this.from) continue
+      if (f.at > this.from) gain.setValueAtTime(f.kind === 'in' ? 0 : 1, this.when(f.at))
+      gain.linearRampToValueAtTime(f.kind === 'in' ? 1 : 0, this.when(f.at + f.len))
+      if (f.kind === 'out' && f.at + f.len < this.duration) gain.setValueAtTime(1, this.when(f.at + f.len))
+    }
+  }
+
+  /** How loud the voice is, in finished time. Nobody speaks in a freeze frame. */
+  private spokenNow(): Float32Array {
+    const out = new Float32Array(Math.ceil(this.duration * ENV_RATE))
+    for (const p of this.track.parts)
+      for (let i = Math.ceil(p.at * ENV_RATE); !p.hold && i < Math.min(out.length, (p.at + p.len) * ENV_RATE); i++)
+        out[i] = this.speech[Math.floor((p.a + (i / ENV_RATE - p.at) * p.rate) * ENV_RATE)] ?? 0
+    return out
   }
 
   /** Sounds that duck by the same amount share one volume curve. */
@@ -273,7 +333,7 @@ export class Engine {
     if (duck < 1 && !this.timeline.voice.mute && this.speech.length) {
       const now = Math.max(this.ctx.currentTime, this.startedAt)
       const at = now - this.startedAt + this.from
-      const points = this.speech.subarray(Math.floor(at * ENV_RATE))
+      const points = this.spokenNow().subarray(Math.floor(at * ENV_RATE))
       if (points.length > 1) node.gain.setValueCurveAtTime(points.map(e => 1 - (1 - duck) * e), now, (points.length - 1) / ENV_RATE)
     }
     return node
@@ -282,22 +342,31 @@ export class Engine {
   private startCue(c: Cue): void {
     const sound = this.sound(c)
     if (!sound || c.mute) return
-    const begin = c.frame / this.timeline.fps
     const now = Math.max(this.ctx.currentTime, this.startedAt)
-    const late = now - this.when(begin)
-    if (late >= sound.buffer.duration || begin >= this.duration) return
-    const source = new AudioBufferSourceNode(this.ctx, { buffer: sound.buffer })
-    const gain = new GainNode(this.ctx, { gain: c.level })
-    source.connect(gain).connect(this.bus(c.duck))
-    source.start(Math.max(now, this.when(begin)), Math.max(0, late))
-    this.live.set(c.id, { source, gain })
+    const made: Playing[] = []
+    for (const h of this.track.heard(c, this.timeline.fps, sound.buffer.duration)) {
+      const begin = this.when(h.at)
+      const end = begin + h.len
+      const late = Math.max(0, now - begin)
+      if (late >= h.len || h.at >= this.duration) continue
+      const left = sound.buffer.duration - h.skip
+      const more = h.len > left + 0.01 && c.dur !== null       // slower: a background goes on. The export loops it without a seam
+      const source = new AudioBufferSourceNode(this.ctx, { buffer: sound.buffer, loop: more, loopStart: c.fadeIn, loopEnd: Math.max(c.fadeIn + 0.01, sound.buffer.duration - c.fadeOut) })
+      const gain = new GainNode(this.ctx, { gain: c.level })
+      const tail = new GainNode(this.ctx)
+      if (h.cut || more) tail.gain.setValueAtTime(1, Math.max(now, end - TAIL)).linearRampToValueAtTime(0, end)
+      source.connect(gain).connect(tail).connect(this.bus(c.duck))
+      source.start(Math.max(now, begin), h.skip + late, h.len - late)
+      made.push({ source, gain })
+    }
+    if (made.length) this.live.set(c.id, made)
   }
 
   private stopCue(id: string): void {
-    const p = this.live.get(id)
-    if (!p) return
-    p.source.stop()
-    p.gain.disconnect()
+    for (const p of this.live.get(id) ?? []) {
+      p.source.stop()
+      p.gain.disconnect()
+    }
     this.live.delete(id)
   }
 
@@ -309,8 +378,10 @@ export class Engine {
   private halt(): void {
     cancelAnimationFrame(this.raf)
     this.playing = false
-    this.voice?.stop()
-    this.voice = null
+    for (const v of this.voice) v.stop()
+    this.voice = []
+    this.fade.gain.cancelScheduledValues(0)
+    this.fade.gain.value = 1
     for (const id of [...this.live.keys()]) this.stopCue(id)
     for (const b of this.buses.values()) b.disconnect()
     this.buses.clear()
@@ -321,16 +392,15 @@ export class Engine {
   }
 
   private loop = () => {
-    const on = nextKept(this.timeline, this.time)
-    if (on >= this.duration) return this.pause()
-    if (on > this.time) return this.seek(on)                  // over a cut. The export joins it without the short gap heard here
+    if (this.time >= this.duration) return this.pause()
     this.tick()
     this.raf = requestAnimationFrame(this.loop)
   }
 
   private tick(): void {
     const t = this.time
-    for (const f of this.tickers) f(t, this.playing)
+    const spot = this.spot(t)
+    for (const f of this.tickers) f(t, this.playing, spot)
   }
 
   private notify(): void {
@@ -343,5 +413,6 @@ export class Engine {
   }
 }
 
+const playsLike = (t: Track) => JSON.stringify([t.parts, t.fades])
 const sameExceptLevel = (a: Cue, b: Cue) =>
   shapeKey(a) === shapeKey(b) && a.frame === b.frame && a.duck === b.duck && a.mute === b.mute

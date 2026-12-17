@@ -1,10 +1,10 @@
-/** Cuts, speed changes, zooms and shakes. studio/pace.py and studio/picture.py do the same to the exported video. */
-import type { Effect, OpenProject, Pace, Shot, Timeline, Word } from './types.ts'
+/** Pauses, zooms, shakes and new shots. studio/picture.py draws the same zooms and shakes in the exported video. */
+import { cutRange, trackOf } from './clips.ts'
 import { newId } from './edit.ts'
+import type { Effect, OpenProject, Shot, Timeline, Word } from './types.ts'
 
 export interface Range { start: number; end: number }
 
-const sorted = (pace: Pace[]) => [...pace].sort((a, b) => a.start - b.start)
 export const overlaps = (a: Range, b: Range) => a.start < b.end && b.start < a.end
 
 export function spoken(words: Word[]): Word[] {
@@ -18,28 +18,17 @@ export function wordsNow(project: Pick<OpenProject, 'words'>, t: Timeline): Word
   return spoken([...project.words.filter(w => w.line === null || !gone.has(w.line)), ...t.takes.flatMap(x => x.words)])
 }
 
-/** Seconds of the finished video, after cuts and speed changes. */
-export function lengthAfter(t: Timeline): number {
-  return t.frames / t.fps - t.pace.reduce((sum, p) => sum + ((p.end - p.start) / t.fps) * (p.rate ? 1 - 1 / p.rate : 1), 0)
-}
-
-/** When this moment is taken out: the second where the video goes on. Otherwise the moment itself. */
-export function nextKept(t: Timeline, second: number): number {
-  for (const p of sorted(t.pace))
-    if (p.rate === 0 && second >= p.start / t.fps - 1e-6 && second < p.end / t.fps - 1e-6) second = p.end / t.fps
-  return second
-}
-
-/** Silences between words that no cut or speed change touches yet. */
+/** Silences between words, in finished seconds. A freeze frame is quiet on purpose. */
 export function pauses(t: Timeline, words: Word[], least: number): { at: number; len: number }[] {
-  const said = spoken(words)
+  const track = trackOf(t)
+  const said = spoken(words.flatMap(w => track.spans(w.s, w.e).map(x => ({ w: w.w, s: x.at, e: x.end }))))
   const out: { at: number; len: number }[] = []
   let end = 0
   said.forEach((w, i) => {
     const at = end
     const len = w.s - at
     end = Math.max(end, w.e)
-    if (i && len >= least && !t.pace.some(p => overlaps(p, { start: at * t.fps, end: w.s * t.fps }))) out.push({ at, len })
+    if (i && len >= least && !track.parts.some(p => p.hold && p.at < w.s && at < p.at + p.len)) out.push({ at, len })
   })
   return out
 }
@@ -47,32 +36,36 @@ export function pauses(t: Timeline, words: Word[], least: number): { at: number;
 const KEEP = 0.3
 export const EFFECTS_MAX = 60
 
-/** Cut the middle out of a pause, so 0.3 seconds of it stay. null when there is nothing to gain. */
-export function trimPause(t: Timeline, gap: { at: number; len: number }): Pace | null {
-  const start = Math.ceil((gap.at + KEEP / 2) * t.fps)
-  const end = Math.min(t.frames, Math.floor((gap.at + gap.len - KEEP / 2) * t.fps))
-  return end > start ? { id: newId(), start, end, rate: 0 } : null
+/** Cut the middle out of a pause, so 0.3 seconds of it stay. The same timeline when there is nothing to gain. */
+export function trimPause(t: Timeline, gap: { at: number; len: number }): Timeline {
+  const from = Math.ceil((gap.at + KEEP / 2) * t.fps - 1e-6) / t.fps
+  const to = Math.floor((gap.at + gap.len - KEEP / 2) * t.fps + 1e-6) / t.fps
+  return to > from ? cutRange(t, from, to) : t
 }
 
-/** Why this cut or speed change cannot be made, in words for the user. */
-export function refusePace(t: Timeline, r: Range, rate: number): string | null {
-  if (t.pace.some(p => overlaps(p, r))) return 'Another cut or speed change is already in this part. Remove that one first.'
-  const cut = t.pace.filter(p => p.rate === 0).reduce((n, p) => n + p.end - p.start, 0)
-  if (rate === 0 && cut + r.end - r.start > t.frames - t.fps) return 'At least one second of the video must stay.'
-  return null
+/** range: finished frames. It lies on the source, so it stays with the picture when clips move. */
+export function addEffect(t: Timeline, range: Range, kind: Effect['kind'], amount: number): Timeline {
+  const parts: Range[] = []
+  for (const p of trackOf(t).parts) {
+    const from = Math.max(range.start / t.fps, p.at)
+    const to = Math.min(range.end / t.fps, p.at + p.len)
+    if (p.hold || to <= from) continue
+    const start = Math.round((p.a + (from - p.at) * p.rate) * t.fps)
+    const end = Math.min(t.frames, Math.round((p.a + (to - p.at) * p.rate) * t.fps))
+    const last = parts.at(-1)
+    if (last?.end === start) last.end = end
+    else if (end > start) parts.push({ start, end })
+  }
+  if (!parts.length || t.effects.length + parts.length > EFFECTS_MAX) return t
+  return { ...t, effects: [...t.effects, ...parts.map(p => ({ id: newId(), kind, ...p, amount }))].sort((a, b) => a.start - b.start) }
 }
+export const removeEffect = (t: Timeline, id: string): Timeline => ({ ...t, effects: t.effects.filter(x => x.id !== id) })
 
-export const addPace = (t: Timeline, p: Pace): Timeline => (refusePace(t, p, p.rate) ? t : { ...t, pace: sorted([...t.pace, p]) })
-export const addEffect = (t: Timeline, x: Effect): Timeline => 
-  (t.effects.length >= EFFECTS_MAX ? t : { ...t, effects: [...t.effects, x].sort((a, b) => a.start - b.start) })
 /** A new version of a shot takes the place of every older one it covers, also when the shot plan moved. */
 export const addShot = (t: Timeline, made: Shot): Timeline =>
   ({ ...t, shots: [...dropShots(t, made, made.clean).shots, made].sort((a, b) => a.start - b.start) })
 export const dropShots = (t: Timeline, r: Range, clean: boolean): Timeline =>
   ({ ...t, shots: t.shots.filter(x => x.clean !== clean || !overlaps(x, r)) })
-export const removeEdit = (t: Timeline, id: string): Timeline =>
-  ({ ...t, pace: t.pace.filter(p => p.id !== id), effects: t.effects.filter(x => x.id !== id) })
-
 const EASE = 0.25
 /** How the picture sits at this moment: how much closer, and how far aside, as a part of its width. dy is also in widths. */
 export interface View { z: number; dx: number; dy: number }

@@ -1,6 +1,6 @@
 # Voxel Studio
 
-Change the sounds, captions, voice lines, shots and pacing of a finished Minecraft short. Runs only on this computer.
+Change the sounds, captions, voice lines, shots and cuts of a finished Minecraft short. Runs only on this computer.
 
 ## Start
 
@@ -27,8 +27,29 @@ The engine is `../claude-shorts-skills/engines/minecraft`.
 - **Captions:** change the words, times, colours, size and height. The first time, a project may need a picture without captions, which the engine renders once.
 - **Voice:** write new words for one line. The same ElevenLabs voice says them.
 - **Shots:** render one shot again after its scene changed in the engine.
-- **Pacing:** trim pauses, cut, speed up, zoom and shake. The preview skips cuts but plays at normal speed. **Quick test** makes a small copy with everything in it.
+- **Clips:** split, trim, delete, move, copy, speed up, freeze and fade parts of the video. Also trims pauses and adds zooms and shakes. The preview plays all of it. **Quick test** makes a small copy with everything in it.
 - **Tips:** things worth a second look. Nothing changes until you press Apply.
+
+## Editing clips
+
+The **Clips** row is the order in which the video plays. The voice, captions, sounds and zooms stay with their picture: they move, speed up and disappear with it.
+
+| To do this | Do this |
+|---|---|
+| Split | `Ctrl+K` at the playhead, or `C` for the razor and click (`V` ends it) |
+| Trim | Drag the edge of a clip, or `Q` / `W` to cut off what is before or after the playhead. Drag it outwards to get the picture back |
+| Move | Drag a clip. The orange line shows where it lands |
+| Delete and close the gap | `Delete` |
+| Select several | `Ctrl` or `Shift` and click, `Ctrl+A` for all |
+| Copy, cut, paste | `Ctrl+C`, `Ctrl+X`, `Ctrl+V` at the playhead, `D` for a copy right after it |
+| Freeze frame | `F`. It lasts a second. Drag its edge to change that |
+| Go to the previous or next cut | Up and down arrows |
+| Mark a part | `I` and `O` |
+
+- The original video is never changed. At least one second must stay.
+- A sound carries on over a cut. It stops where the video jumps back to an earlier moment.
+- A sound added during a freeze frame starts when the picture stops.
+- The times of a caption or sound are times in the original video once the clips were changed.
 
 **Guide** shows what YouTube Shorts and Instagram Reels cover. Both are approximate. TikTok publishes no fixed numbers, so it has no guide.
 

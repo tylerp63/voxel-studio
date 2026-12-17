@@ -1,7 +1,7 @@
-"""Cuts and speed changes: from a second on the timeline to a second in the finished video."""
+"""The clips in their order: from a second of the original video to a second in the finished one, and back."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -10,69 +10,96 @@ FPS = 60   # of the finished video. Every part fills whole frames of it, so pict
 
 @dataclass(frozen=True)
 class Part:
-    a: float           # timeline seconds
+    """A stretch that plays without a jump. Clips that only were split are one part."""
+    a: float           # original seconds. A freeze frame takes none, so there a == b
     b: float
+    first: int         # frames of the original video, last not included
+    last: int
     at: int            # first frame in the finished video
-    frames: int        # 0: taken out
+    frames: int
     rate: float
-
-
-class Clock:
-    def __init__(self, t, fps: float = FPS):
-        self.fps = fps
-        self.seconds_in = t.frames / t.fps
-        cuts, here, self.parts = sorted(t.pace, key=lambda x: x.start), 0, []
-        for x in cuts:
-            self._add(here / t.fps, x.start / t.fps, 1)
-            self._add(x.start / t.fps, x.end / t.fps, x.rate)
-            here = x.end
-        self._add(here / t.fps, self.seconds_in, 1)
-        self.frames = sum(p.frames for p in self.parts)
-        self.seconds_out = self.frames / fps if t.pace else self.seconds_in
-
-    def _add(self, a: float, b: float, rate: float) -> None:
-        if b > a:
-            at = self.parts[-1].at + self.parts[-1].frames if self.parts else 0
-            self.parts.append(Part(a, b, at, max(1, round((b - a) / rate * self.fps)) if rate else 0, rate))
+    hold: bool
 
     def out(self, second: float) -> float:
-        """Where this moment lands. Inside a part that is gone: where the cut is."""
-        p = next((p for p in self.parts if second < p.b), self.parts[-1])
-        return (p.at + p.frames * min(1, max(0, (second - p.a) / (p.b - p.a)))) / self.fps
+        done = (second - self.a) / (self.b - self.a) if self.b > self.a else float(second >= self.a)
+        return self.at + self.frames * min(1, max(0, done))
 
-    def next_kept(self, second: float) -> float:
+
+class Run:
+    """Parts after each other that only go forward in the original. A sound carries on over the cuts inside it."""
+    def __init__(self, parts: list[Part], fps: float):
+        self.parts, self.fps = parts, fps
+        self.b = parts[-1].b
+        self.at, self.frames = parts[0].at, parts[-1].at + parts[-1].frames - parts[0].at
+
+    def out(self, second: float) -> float:
+        """Where this moment lands, in finished seconds. Inside a part that is gone: where the cut is."""
+        return next((p for p in self.parts if second < p.b), self.parts[-1]).out(second) / self.fps
+
+    def start(self, second: float) -> tuple[float, float] | None:
+        """The first moment from here on that is shown, and when. A sound right at a freeze frame starts as the picture stops."""
         for p in self.parts:
-            if second < p.b and p.frames:
-                return max(second, p.a)
-        return self.seconds_in
+            if second < p.b or p.hold and abs(second - p.a) < 1e-6:
+                first = max(second, p.a)
+                return first, (p.at if p.hold else p.out(first)) / self.fps
+        return None
 
-    def audio(self, x: np.ndarray, sr: int, tempo) -> np.ndarray:
-        """A track that is cut and sped up with the picture, at the same pitch, without clicks at the joins."""
-        x = np.pad(x, (0, max(0, round(self.seconds_in * sr) - len(x))))
+    def sources(self) -> list[int]:
+        """For each finished frame, the original frame it shows."""
+        return [p.first + k * (p.last - p.first) // p.frames for p in self.parts for k in range(p.frames)]
+
+
+class Track:
+    def __init__(self, t, fps: float = FPS, total: int | None = None):
+        """total: frames of the original video. An untouched video keeps exactly those."""
+        self.fps, self.parts, self.fades, at = fps, [], [], 0
+        for c in [t.clips[0].model_copy(update={"end": t.frames})] if t.plain else t.clips:
+            first = round(c.start / t.fps * fps)
+            last = first + 1 if c.hold else max(first + 1, round(c.end / t.fps * fps))
+            if total:
+                first, last = min(first, total - 1), min(last, total)
+            frames = total if total and t.plain else max(1, int(c.length / t.fps * fps + 0.5))
+            p = Part(c.start / t.fps, (c.start if c.hold else c.end) / t.fps, first, last, at, frames, c.rate, c.hold > 0)
+            fade_in = min(frames, round(c.fadeIn * fps))
+            fade_out = min(frames - fade_in, round(c.fadeOut * fps))
+            self.fades += [x for x in (("in", at, fade_in), ("out", at + frames - fade_out, fade_out)) if x[2]]
+            before = self.parts[-1] if self.parts else None
+            if before and not p.hold and not before.hold and before.last == p.first and before.rate == p.rate:
+                self.parts[-1] = replace(before, b=p.b, last=p.last, frames=before.frames + frames)
+            else:
+                self.parts.append(p)
+            at += frames
+        self.frames = at
+        self.seconds_out = t.frames / t.fps if t.plain else at / fps
+        runs: list[list[Part]] = []
+        for p in self.parts:
+            if runs and p.first >= runs[-1][-1].last - runs[-1][-1].hold:
+                runs[-1].append(p)
+            else:
+                runs.append([p])
+        self.runs = [Run(r, fps) for r in runs]
+
+    def voice(self, x: np.ndarray, sr: int, tempo) -> np.ndarray:
+        """A track that is cut, moved and sped up with the picture, at the same pitch, without clicks at the joins."""
         out = np.zeros(round(self.frames / self.fps * sr))
         for i, p in enumerate(self.parts):
-            if not p.frames:
+            if p.hold:
                 continue
             y = tempo(x[round(p.a * sr):round(p.b * sr)], p.rate).copy()
             a, n = round(p.at / self.fps * sr), round(p.frames / self.fps * sr)
             y = np.pad(y, (0, max(0, n - len(y))))[:n]
             k = min(sr // 200, len(y) // 2)
-            if i:
+            if i or p.a:
                 y[:k] *= np.linspace(0, 1, k)
             if i < len(self.parts) - 1:
                 y[len(y) - k:] *= np.linspace(1, 0, k)
             out[a:a + n] = y[:len(out) - a]
         return out
 
-    def filters(self) -> list[str]:
-        """ffmpeg filters that do the same to the picture."""
-        if all(p.rate == 1 for p in self.parts):
-            return []
-        keep, pts = [], []
-        for p in self.parts:
-            if p.frames:
-                # a quarter of a frame of slack: the comparison must not depend on rounding. One flat sum: ffmpeg refuses deep nesting
-                when = f"between({{}},{p.a - .004:.6f},{p.b - .004:.6f})"
-                keep.append(when.format("t"))
-                pts.append(f"{when.format('T')}*({p.at / self.fps:.9f}+(T-{p.a:.9f})*{p.frames / self.fps / (p.b - p.a):.9f})")
-        return [f"select='{'+'.join(keep)}'", f"setpts='({'+'.join(pts)})/TB'", f"fps={self.fps:g}:round=near", "tpad=stop_mode=clone:stop_duration=1"]
+    def fade(self, x: np.ndarray, sr: int) -> np.ndarray:
+        """The whole mix goes quiet where the picture goes black."""
+        x = x.copy()
+        for kind, at, n in self.fades:
+            a, b = round(at / self.fps * sr), min(len(x), round((at + n) / self.fps * sr))
+            x[a:b] *= np.linspace(*((0, 1) if kind == "in" else (1, 0)), max(0, b - a))
+        return x

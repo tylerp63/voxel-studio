@@ -50,7 +50,8 @@ export interface Timeline {
   takes: Take[]
   shots: Shot[]
   effects: Effect[]
-  pace: Pace[]
+  /** The finished video is these one after another. Everything above stays tied to the original video. */
+  clips: Clip[]
 }
 
 export interface Word { w: string; s: number; e: number }
@@ -109,12 +110,18 @@ export interface Effect {
   amount: number
 }
 
-/** A part that is taken out (rate 0) or played at another speed. Timeline frames, end not included. */
-export interface Pace {
+/** A part of the original video. Timeline frames, end not included. */
+export interface Clip {
   id: string
   start: number
   end: number
+  /** 0.5 to 3. */
   rate: number
+  /** Above 0: a freeze frame. `start` stands still for this many timeline frames. */
+  hold: number
+  /** Seconds, from black and silence. */
+  fadeIn: number
+  fadeOut: number
 }
 
 export interface ProjectSummary {

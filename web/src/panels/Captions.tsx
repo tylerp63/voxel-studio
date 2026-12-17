@@ -1,5 +1,5 @@
 import { CAPTION_MAX, captionText } from '../captions.ts'
-import { clock } from '../edit.ts'
+import { stamp, untouched } from '../clips.ts'
 import type { Caption, Timeline } from '../types.ts'
 import type { Task } from '../useTask.ts'
 import { Ask } from './Ask.tsx'
@@ -67,9 +67,9 @@ export function Captions({ timeline, hasClean, task, open, onOpen, onMakeClean, 
         {c.items.map((x, i) => (
           <li key={x.id} data-caption={x.id}>
             <button type="button" className="side-row" aria-expanded={open === x.id} onClick={() => onOpen(open === x.id ? null : x)}>
-              <span className="num dim">{clock(x.s)}</span><span className="side-text">{x.text || '(empty)'}</span>
+              <span className="num dim">{stamp(timeline, x.s)}</span><span className="side-text">{x.text || '(empty)'}</span>
             </button>
-            {open === x.id && <Edit c={x} next={c.items[i + 1]} onPatch={p => onPatch(x.id, p)} onSplit={n => onSplit(x.id, n)} onJoin={() => onJoin(x.id)} onRemove={() => onRemove(x.id)} />}
+            {open === x.id && <Edit c={x} where={untouched(timeline) ? '' : ' in the original'} next={c.items[i + 1]} onPatch={p => onPatch(x.id, p)} onSplit={n => onSplit(x.id, n)} onJoin={() => onJoin(x.id)} onRemove={() => onRemove(x.id)} />}
           </li>
         ))}
       </ol>
@@ -77,8 +77,8 @@ export function Captions({ timeline, hasClean, task, open, onOpen, onMakeClean, 
   )
 }
 
-function Edit({ c, next, onPatch, onSplit, onJoin, onRemove }: {
-  c: Caption; next: Caption | undefined; onPatch: (p: Partial<Caption>) => void; onSplit: (after: number) => void; onJoin: () => void; onRemove: () => void
+function Edit({ c, where, next, onPatch, onSplit, onJoin, onRemove }: {
+  c: Caption; where: string; next: Caption | undefined; onPatch: (p: Partial<Caption>) => void; onSplit: (after: number) => void; onJoin: () => void; onRemove: () => void
 }) {
   const words = c.text.split(' ')
   return (
@@ -86,8 +86,8 @@ function Edit({ c, next, onPatch, onSplit, onJoin, onRemove }: {
       <label className="lib-field"><span>Text</span>
         <input type="text" data-own-undo value={c.text} maxLength={CAPTION_MAX} onChange={e => onPatch({ text: captionText(e.target.value) })} /></label>
       <div className="cap-times">
-        <Field id="cap-start" label="Start" unit="s" value={c.s} min={0} max={3600} decimals={2} onSet={s => onPatch({ s })} />
-        <Field id="cap-end" label="End" unit="s" value={c.e} min={0} max={3600} decimals={2} onSet={e => onPatch({ e })} />
+        <Field id="cap-start" label={`Start${where}`} unit="s" value={c.s} min={0} max={3600} decimals={2} onSet={s => onPatch({ s })} />
+        <Field id="cap-end" label={`End${where}`} unit="s" value={c.e} min={0} max={3600} decimals={2} onSet={e => onPatch({ e })} />
       </div>
       <p className="dim side-small">Click a word to colour it. Click the line between two words to split there.</p>
       <div className="cap-words">

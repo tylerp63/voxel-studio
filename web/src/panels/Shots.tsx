@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { clock } from '../edit.ts'
+import { stamp } from '../clips.ts'
 import type { Engine } from '../engine.ts'
 import { overlaps } from '../pacing.ts'
 import type { OpenProject, Timeline } from '../types.ts'
@@ -20,7 +20,9 @@ export function Shots({ project, timeline, engine, task, onShow, onRender, onOri
   const { fps } = project.video
   const clean = timeline.captions !== null
   const [current, setCurrent] = useState(-1)                 // the shot under the playhead
-  useEffect(() => engine.onTick(t => setCurrent(project.shots.findIndex(s => t >= s.start / fps - 1e-6 && t < s.end / fps - 1e-6))), [engine, project.shots, fps])
+  useEffect(() => engine.onTick((_, __, { second }) => {
+    setCurrent(project.shots.findIndex(s => second >= s.start / fps - 1e-6 && second < s.end / fps - 1e-6))
+  }), [engine, project.shots, fps])
   if (!project.shots.length)
     return <section className="side" aria-label="Shots"><h2>Shots</h2><p className="dim">The shot plan of this project no longer matches the finished video, so single shots cannot be rendered.</p>
       {timeline.shots.some(x => x.clean === clean) && <button type="button" onClick={() => onOriginal({ start: 0, end: Infinity, text: '' })}>Take out my re-rendered shots</button>}</section>
@@ -37,7 +39,7 @@ export function Shots({ project, timeline, engine, task, onShow, onRender, onOri
           return (
             <li key={s.start} className="side-block" aria-current={here || undefined}>
               <button type="button" className="side-row" onClick={() => onShow(s)}>
-                <span className="num dim">{i + 1}</span><span className="side-text">{s.text || `Shot ${i + 1}`}</span><span className="num dim">{clock(s.start / fps)}</span>
+                <span className="num dim">{i + 1}</span><span className="side-text">{s.text || `Shot ${i + 1}`}</span><span className="num dim">{stamp(timeline, s.start / fps)}</span>
               </button>
               {used && <p className="side-good side-small">Uses your new version. <button type="button" className="quiet" onClick={() => onOriginal(s)}>Use original</button></p>}
               {!used && mine.length > 0 && <p className="dim side-small">There is a new version, made {clean ? 'with the old captions in it' : 'without captions'}. Render it again to use it now.</p>}

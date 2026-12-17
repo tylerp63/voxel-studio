@@ -3,7 +3,7 @@ import { addCaption, captionAt, captionText, joinCaption, originalCaptions, patc
 import type { Caption, Line, Take, Timeline } from './types.ts'
 
 const c = (id: string, s: number, e: number, text: string, hot: number[] = []): Caption => ({ id, s, e, text, color: '#ffffff', hot, hotColor: '#ffd23f' })
-const t = (items: Caption[]): Timeline => ({ version: 1, fps: 30, frames: 300, voice: { kind: 'voice', gain: 1, mute: false }, cues: [], importedFrom: null, captions: { y: 1200, size: 10, items }, takes: [], shots: [], effects: [], pace: [] })
+const t = (items: Caption[]): Timeline => ({ version: 1, fps: 30, frames: 300, voice: { kind: 'voice', gain: 1, mute: false }, cues: [], importedFrom: null, captions: { y: 1200, size: 10, items }, takes: [], shots: [], effects: [], clips: [{ id: 'v1', start: 0, end: 300, rate: 1, hold: 0, fadeIn: 0, fadeOut: 0 }] })
 const items = (x: Timeline) => x.captions!.items
 
 test('split and join give the same caption back, colours too', () => {
