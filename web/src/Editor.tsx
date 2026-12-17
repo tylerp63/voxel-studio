@@ -13,8 +13,7 @@ import type { Range } from './pacing.ts'
 import { Progress } from './panels/Ask.tsx'
 import { Captions } from './panels/Captions.tsx'
 import { Clips } from './panels/Clips.tsx'
-import { TiktokDraft } from './panels/TiktokDraft.tsx'
-import { YoutubeDraft } from './panels/YoutubeDraft.tsx'
+
 import { Doctor } from './panels/Doctor.tsx'
 import { Inspector } from './panels/Inspector.tsx'
 import { Shots } from './panels/Shots.tsx'
@@ -39,8 +38,9 @@ const NONE: ReadonlySet<string> = new Set()
 
 interface Props {
   project: OpenProject
-  onClose: () => void
+  onClose: () => void | Promise<void | boolean>
   onReload: () => Promise<void>
+  flushRef?: { current: () => Promise<unknown> }
 }
 
 const SHORTCUTS = [
@@ -64,7 +64,7 @@ export function Editor(props: Props) {
   return engine && <Workspace {...props} engine={engine} />
 }
 
-function Workspace({ project, engine, onClose, onReload }: Props & { engine: Engine }) {
+function Workspace({ project, engine, onClose, onReload, flushRef }: Props & { engine: Engine }) {
   const [history, setHistory] = useState(() => e.start(project.timeline))
   const timeline = history.now
   const [chosen, setSelected] = useState<ReadonlySet<string>>(new Set())
@@ -78,6 +78,7 @@ function Workspace({ project, engine, onClose, onReload }: Props & { engine: Eng
   const [razor, setRazor] = useState(false)
   const [refused, setRefused] = useState<string | null>(null)
   const [swapping, setSwapping] = useState(false)
+  const [soundsOpen, setSoundsOpen] = useState(false)
   const [snapping, setSnapping] = useState(true)
   const [tab, setTab] = useState<Tab>('sound')
   const [guide, setGuide] = useState<Guide>('off')
@@ -96,6 +97,13 @@ function Workspace({ project, engine, onClose, onReload }: Props & { engine: Eng
   const help = useRef<HTMLDialogElement>(null)
   const { state: save, flush, keepMine } = useAutosave(project, timeline)
   useSyncExternalStore(engine.subscribe, engine.getVersion)
+
+  useEffect(() => {
+    if (flushRef) flushRef.current = flush
+    return () => {
+      if (flushRef) flushRef.current = () => Promise.resolve(null)
+    }
+  }, [flush, flushRef])
 
   const words = useMemo(() => wordsNow({ words: project.words }, timeline), [project.words, timeline])
   const picked = timeline.cues.filter(c => selected.has(c.id))
@@ -419,8 +427,6 @@ function Workspace({ project, engine, onClose, onReload }: Props & { engine: Eng
         <button className="quiet" onClick={() => help.current?.showModal()}>Shortcuts</button>
         <button className="quiet" onClick={toOriginal} title="Puts everything back as it was before the Studio. You can undo it.">Back to original</button>
         <button disabled={exporting.kind === 'running' || save.kind === 'conflict'} onClick={() => void runTest()} title="Makes a small copy with every change in it, to watch before you export">Quick test</button>
-        <YoutubeDraft slug={project.slug} title={project.title} />
-        <TiktokDraft slug={project.slug} title={project.title} />
         <button className="primary" disabled={exporting.kind === 'running' || save.kind === 'conflict'} onClick={() => void runExport()}>Export video</button>
       </header>
 
@@ -445,8 +451,8 @@ function Workspace({ project, engine, onClose, onReload }: Props & { engine: Eng
         {exporting.kind === 'failed' && <p role="alert" className="ed-note ed-warn">It did not work: {exporting.message}</p>}
       </div>
 
-      <main className="ed-main">
-        <aside className="ed-side" aria-label="Sound list"><SoundLibrary swapping={swapping && one ? soundName(one.source) : null} onPick={pick} onCancelSwap={() => setSwapping(false)} /></aside>
+      <main className={soundsOpen || swapping ? 'ed-main' : 'ed-main sounds-shut'}>
+        <aside className={soundsOpen || swapping ? 'ed-side' : 'ed-side shut'} aria-label="Sound list"><SoundLibrary swapping={swapping && one ? soundName(one.source) : null} onPick={pick} onCancelSwap={() => setSwapping(false)} /></aside>
         <Player key={String(hasClean)} engine={engine} timeline={timeline} aspect={project.video.width / project.video.height} guide={guide} />
         <aside className="ed-side ed-tabbed" aria-label="Edit">
           <Tabs tab={tab} onTab={setTab} />
@@ -520,9 +526,14 @@ function Workspace({ project, engine, onClose, onReload }: Props & { engine: Eng
         <Clock engine={engine} seconds={track.seconds} />
         <button className="quiet" disabled={!history.past.length} onClick={() => setHistory(e.undo)}>Undo</button>
         <button className="quiet" disabled={!history.future.length} onClick={() => setHistory(e.redo)}>Redo</button>
-        <button onClick={() => split(engine.time)} title="Split the clip at the playhead (Ctrl+K)">Split</button>
-        <button aria-pressed={razor} onClick={() => setRazor(x => !x)} title="Click in the clips or the voice to split there (C)">Razor</button>
-        <button onClick={freeze} title="The picture stands still here for a second (F)">Freeze frame</button>
+        <span className="tl-tools">
+          <button onClick={() => setSoundsOpen(v => !v)} aria-pressed={soundsOpen} title="Show or hide the sound list" aria-label="Show or hide the sound list">+</button>
+        <button onClick={() => split(engine.time)} title="Split the clip at the playhead (Ctrl+K)" aria-label="Split">✂</button>
+          <button aria-pressed={razor} onClick={() => setRazor(x => !x)} title="Click in the clips or the voice to split there (C)" aria-label="Razor">✦</button>
+          <button onClick={freeze} title="The picture stands still here for a second (F)" aria-label="Freeze frame">▢</button>
+          <button onClick={copy} disabled={picked.length === 0 && pickedClips.length === 0} title="Copy the selected clip or sound" aria-label="Copy">⧉</button>
+          <button onClick={remove} disabled={picked.length === 0 && pickedClips.length === 0} title="Delete the selected clip or sound" aria-label="Delete">⌫</button>
+        </span>
         <button aria-pressed={snapping} onClick={() => setSnapping(s => !s)}>Snap</button>
         <span className="dim">{timeline.cues.length} {timeline.cues.length === 1 ? 'sound' : 'sounds'}{engine.pending > 0 && `, loading ${engine.pending}`}</span>
         <span className="ed-gap" />

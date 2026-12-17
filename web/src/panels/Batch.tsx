@@ -16,7 +16,7 @@ async function call<T>(path: string, method = 'GET', body?: unknown, raw?: BodyI
 }
 
 /** Stories and styles in, a grid of videos out. Scripts wait for your approval. Nothing renders here. */
-export function Batch() {
+export function Batch({ part = 'all' }: { part?: 'all' | 'grid' | 'styles' | 'characters' | 'downloads' }) {
   const [lib, setLib] = useState<Library | null>(null)
   const [batches, setBatches] = useState<Batch[]>([])
   const [dl, setDl] = useState<Exports | null>(null)
@@ -32,44 +32,62 @@ export function Batch() {
   if (!lib) return <p className="pick-state dim">{err ?? 'Loading batch tools...'}</p>
   return (
     <section className="channels" aria-label="Batch">
-      <h2>Batch videos</h2>
-      <p className="dim">Write stories, pick styles, check each script, then hand it over to be built. Only Minecraft styles can run for now.</p>
+      {part === 'grid' || part === 'all' ? <h2>Batch videos</h2> : null}
+      {(part === 'grid' || part === 'all') && <p className="dim">Write stories, pick styles, then hand scripts over to be built. Only Minecraft styles can run for now.</p>}
       {err && <p className="pick-state error" role="alert">{err}</p>}
       {msg && <p className="dim" role="status">{msg}</p>}
-      {!lib.writerReady && <p className="dim">Gemini is not connected, so scripts cannot be written yet. You can still paste your own script on each video.</p>}
-      <Library lib={lib} act={act} />
-      <NewBatch lib={lib} act={act} />
-      {batches.map(b => <Grid key={b.id} b={b} lib={lib} act={act} />)}
-      <Downloads dl={dl} act={act} />
+      {!lib.writerReady && part === 'all' && <p className="dim">Gemini is not connected, so scripts cannot be written yet.</p>}
+      {(part === 'all' || part === 'styles' || part === 'characters') && <Library lib={lib} act={act} part={part === 'all' ? 'both' : part} />}
+      {(part === 'all' || part === 'grid') && <NewBatch lib={lib} act={act} />}
+      {(part === 'all' || part === 'grid') && batches.map(b => <Grid key={b.id} b={b} lib={lib} act={act} exports={dl?.exports ?? []} />)}
+      {(part === 'all' || part === 'downloads') && <Downloads dl={dl} act={act} />}
     </section>
   )
 }
 
 type Act = (work: Promise<unknown>, ok?: string) => void
 
-function Library({ lib, act }: { lib: Library; act: Act }) {
+function Library({ lib, act, part }: { lib: Library; act: Act; part: 'both' | 'styles' | 'characters' }) {
   const [ref, setRef] = useState({ kind: 'link', label: '', value: '' })
   const [st, setSt] = useState({ name: '', world: 'minecraft', voice: '', captions: '', music: '', characters: [] as string[] })
   const [cn, setCn] = useState({ name: '', world: 'minecraft' })
   const pick = (id: string) => setSt({ ...st, characters: st.characters.includes(id) ? st.characters.filter(x => x !== id) : [...st.characters, id] })
   return (
     <details className="batch-block" open>
-      <summary>References, characters and styles</summary>
-      <h3>References</h3>
+      <summary>{part === 'styles' ? 'Styles' : part === 'characters' ? 'Characters' : 'References, characters and styles'}</summary>
+      {part !== 'styles' && part !== 'characters' && <h3>References</h3>}
+      {part === 'both' && <>
       <ul>{lib.references.map(r => <li key={r.id}>{r.kind}: {r.label} <button onClick={() => act(call(`/api/batch/references/${r.id}`, 'DELETE'))}>Remove</button></li>)}</ul>
       <select value={ref.kind} onChange={e => setRef({ ...ref, kind: e.target.value })}><option value="link">Link</option><option value="note">Note</option><option value="file">File path</option></select>
       <input placeholder="Label" value={ref.label} onChange={e => setRef({ ...ref, label: e.target.value })} />
       <input placeholder="Link, note or file path" value={ref.value} onChange={e => setRef({ ...ref, value: e.target.value })} />
       <button onClick={() => act(call('/api/batch/references', 'POST', ref).then(() => setRef({ ...ref, label: '', value: '' })))}>Save reference</button>
-      <h3>Characters (3D models)</h3>
-      <ul>{lib.characters.map(c => <li key={c.id}>{c.name} ({c.world}) <button onClick={() => act(call(`/api/batch/characters/${c.id}`, 'DELETE'))}>Remove</button></li>)}</ul>
-      <input placeholder="Name" value={cn.name} onChange={e => setCn({ ...cn, name: e.target.value })} />
-      <select value={cn.world} onChange={e => setCn({ ...cn, world: e.target.value })}><option value="minecraft">Minecraft</option><option value="roblox">Roblox</option></select>
-      <input type="file" accept=".glb,.gltf,.fbx,.obj,.png" aria-label="Character file" onChange={e => {
-        const f = e.target.files?.[0]
-        if (f) act(call(`/api/batch/characters?world=${cn.world}&name=${encodeURIComponent(cn.name || f.name)}&filename=${encodeURIComponent(f.name)}`, 'POST', undefined, f), 'Character saved')
-        e.target.value = ''
-      }} />
+      </>}
+      {(part === 'both' || part === 'characters') && <>
+      <h3>Characters</h3>
+      <p className="dim">A character is a 3D file, kept separate for Minecraft and Roblox.</p>
+      <div className="avatar-grid">
+        {lib.characters.map(c => (
+          <article key={c.id} className="avatar-card">
+            <div className="avatar-face" aria-hidden="true">{c.name.slice(0, 1).toUpperCase()}</div>
+            <strong>{c.name}</strong>
+            <span className="dim">{c.world}</span>
+            <button type="button" className="quiet" onClick={() => act(call(`/api/batch/characters/${c.id}`, 'DELETE'))}>Remove</button>
+          </article>
+        ))}
+        <form className="avatar-card avatar-new" onSubmit={e => e.preventDefault()}>
+          <strong>Add a character</strong>
+          <input placeholder="Name" aria-label="Character name" value={cn.name} onChange={e => setCn({ ...cn, name: e.target.value })} />
+          <select aria-label="World" value={cn.world} onChange={e => setCn({ ...cn, world: e.target.value })}><option value="minecraft">Minecraft</option><option value="roblox">Roblox</option></select>
+          <input type="file" accept=".glb,.gltf,.fbx,.obj,.png" aria-label="Character file" onChange={e => {
+            const f = e.target.files?.[0]
+            if (f) act(call(`/api/batch/characters?world=${cn.world}&name=${encodeURIComponent(cn.name || f.name)}&filename=${encodeURIComponent(f.name)}`, 'POST', undefined, f), 'Character saved')
+            e.target.value = ''
+          }} />
+        </form>
+      </div>
+      </>}
+      {(part === 'both' || part === 'styles') && <>
       <h3>Styles</h3>
       <ul>{lib.styles.map(s => <li key={s.id}>{s.name} ({s.world}{s.ready ? '' : ', renderer not built'}) <button onClick={() => act(call(`/api/batch/styles/${s.id}`, 'DELETE'))}>Remove</button></li>)}</ul>
       <input placeholder="Style name" value={st.name} onChange={e => setSt({ ...st, name: e.target.value })} />
@@ -79,6 +97,7 @@ function Library({ lib, act }: { lib: Library; act: Act }) {
       <input placeholder="Music" value={st.music} onChange={e => setSt({ ...st, music: e.target.value })} />
       {lib.characters.filter(c => c.world === st.world).map(c => <label key={c.id}><input type="checkbox" checked={st.characters.includes(c.id)} onChange={() => pick(c.id)} /> {c.name}</label>)}
       <button onClick={() => act(call('/api/batch/styles', 'PUT', st).then(() => setSt({ ...st, name: '' })), 'Style saved')}>Save style</button>
+      </>}
     </details>
   )
 }
@@ -103,7 +122,7 @@ function NewBatch({ lib, act }: { lib: Library; act: Act }) {
   )
 }
 
-function Grid({ b, lib, act }: { b: Batch; lib: Library; act: Act }) {
+function Grid({ b, lib, act, exports }: { b: Batch; lib: Library; act: Act; exports: { slug: string; file: string; bytes: number }[] }) {
   const name = (id: string) => lib.styles.find(s => s.id === id)?.name ?? id
   const [busy, setBusy] = useState(false)
   const write = () => {
@@ -123,12 +142,12 @@ function Grid({ b, lib, act }: { b: Batch; lib: Library; act: Act }) {
       <p className="dim">{b.estimate.note}</p>
       <button disabled={busy} onClick={write}>{busy ? 'Writing...' : 'Write missing scripts with Gemini'}</button>
       <button onClick={() => act(call(`/api/batch/${b.id}`, 'DELETE'))}>Delete batch</button>
-      <div className="channel-grid">{b.runs.map(r => <RunCard key={r.id} b={b} r={r} style={name(r.style)} act={act} />)}</div>
+      <div className="channel-grid">{b.runs.map(r => <RunCard key={r.id} b={b} r={r} style={name(r.style)} act={act} hasExport={exports.some(e => e.slug === r.slug)} />)}</div>
     </details>
   )
 }
 
-function RunCard({ b, r, style, act }: { b: Batch; r: Run; style: string; act: Act }) {
+function RunCard({ b, r, style, act, hasExport }: { b: Batch; r: Run; style: string; act: Act; hasExport?: boolean }) {
   const [text, setText] = useState(r.script)
   useEffect(() => setText(r.script), [r.script])
   const locked = r.status === 'handed-off' || r.status === 'done'
@@ -140,9 +159,9 @@ function RunCard({ b, r, style, act }: { b: Batch; r: Run; style: string; act: A
       {r.error && <p className="pick-state error">{r.error}</p>}
       <textarea rows={8} disabled={locked} value={text} placeholder="B01 | First spoken line" onChange={e => setText(e.target.value)} />
       {!locked && <button onClick={() => act(call(`${base}/script`, 'PUT', { script: text }), 'Script saved')}>Save script</button>}
-      {r.status === 'written' && <button onClick={() => act(call(`${base}/approve`, 'POST'), 'Approved and handed over to be built')}>Approve</button>}
-      {locked && !r.slug && <p className="dim">Handed over. Once the video is built, link its project below.</p>}
+      {locked && !r.slug && <p className="dim">Ready to build. Once the video exists, link its project below.</p>}
       {locked && <LinkProject base={base} slug={r.slug} act={act} />}
+      {locked && r.slug && hasExport && <button onClick={() => act(call<{ folder: string; files: string[] }>('/api/downloads/save', 'POST', { slugs: [r.slug], zip: false }).then(r => {r}), 'Downloaded')}>Download</button>}
     </div>
   )
 }

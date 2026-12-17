@@ -12,7 +12,7 @@
 .pick-opening { position: absolute; inset: auto 0 0 0; display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--ground); color: var(--text); }
 .pick-title { font-weight: 600; overflow-wrap: anywhere; }
 .pick-note { font-size: 12px; }
-.pick-card[aria-busy='true'] { border-color: var(--grass); }
+.pick-open[aria-busy='true'] { border-color: var(--grass); }
 
 .channels { padding: 8px 16px 0; display: flex; flex-direction: column; gap: 8px; }
 .channel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

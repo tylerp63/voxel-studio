@@ -43,6 +43,16 @@ interface Props {
   onMuteVoice: () => void
 }
 
+/** A bed of music, not a sound effect that happens to say "no music". */
+function isMusic(c: Cue): boolean {
+  if (c.source.kind === 'mc') {
+    const folder = c.source.path.split('/')[0].toLowerCase()
+    return folder === 'music' || folder === 'musics'
+  }
+  const name = soundName(c.source).toLowerCase()
+  return name.includes('music') && !name.includes('no music')
+}
+
 /** Colour by what the sound is, from the first folder of its path. */
 function family(c: Cue): string {
   if (c.source.kind !== 'mc') return c.source.kind
@@ -94,18 +104,19 @@ const Wave = memo(function Wave({ peaks, className }: { peaks: Float32Array; cla
   return <svg className={className} viewBox={`0 0 ${peaks.length - 1} 100`} preserveAspectRatio="none" aria-hidden><path d={d} /></svg>
 })
 
-const CueBlock = memo(function CueBlock({ cue, nth, left, width, skip, len, sound, failed, selected, reachable, onGrab, onFocus }: {
-  cue: Cue; nth: number; left: number; width: number; skip: number; len: number; sound: Sound | null; failed: boolean; selected: boolean; reachable: boolean
+const CueBlock = memo(function CueBlock({ cue, nth, left, width, skip, len, sound, failed, selected, reachable, top, onGrab, onFocus }: {
+  cue: Cue; nth: number; left: number; width: number; skip: number; len: number; sound: Sound | null; failed: boolean; selected: boolean; reachable: boolean; top?: number
   onGrab: (e: ReactPointerEvent<HTMLElement>, c: Cue, nth: number) => void
   onFocus: (c: Cue) => void
 }) {
   const peaks = useMemo(() => sound && slice(sound, skip, skip + len), [sound, skip, len])
   const name = soundName(cue.source)
+  const topPos = top !== undefined ? top : cue.lane * LANE + 2
   return (
     <button
       type="button" data-cue={cue.id} tabIndex={reachable ? 0 : -1} aria-pressed={selected}
       className={`cue cue-${family(cue)}${cue.mute ? ' cue-muted' : ''}${failed ? ' cue-failed' : ''}`}
-      style={{ left, width, top: cue.lane * LANE + 2 }}
+      style={{ left, width, top: topPos }}
       title={failed ? `${name}: this sound could not be loaded` : name}
       aria-label={`${name}, lane ${cue.lane + 1}${cue.mute ? ', muted' : ''}`}
       onPointerDown={e => onGrab(e, cue, nth)}
@@ -273,7 +284,7 @@ export function TimelineView({ project, timeline, words, range, openCaption, onC
       if (grip === 'move') {
         const by = d === 0 ? 0 : (placed.locate(hit).second - heard.skip) * fps - cue.frame
         const frames = Math.round(Math.min(Math.max(by, -firstFrame), before.frames - 1 - lastFrame) * 1e4) / 1e4
-        const lanes = Math.min(Math.max(Math.round((m.clientY - y0) / LANE), -topLane), MAX_LANE - bottomLane)
+        const lanes = isMusic(cue) ? 0 : Math.min(Math.max(Math.round((m.clientY - y0) / LANE), -topLane), MAX_LANE - bottomLane)
         onPatch(ids, c => {
           const o = origin.get(c.id)                                 // none: a redo during the drag brought this one back
           return o ? { frame: o.frame + frames, lane: o.lane + lanes } : {}
@@ -347,14 +358,17 @@ export function TimelineView({ project, timeline, words, range, openCaption, onC
 
   const step = [0.1, 0.25, 0.5, 1, 2, 5, 10].find(s => s * zoom >= 64) ?? 10
   const marks = Array.from({ length: Math.floor(total / step) + 1 }, (_, i) => i * step)
-  const lanes = Math.max(3, ...timeline.cues.map(c => c.lane + 2))
+  const music = timeline.cues.filter(isMusic)
+  const effects = timeline.cues.filter(c => !isMusic(c))
+  const lanes = Math.max(3, ...effects.map(c => c.lane + 2))
   const base = engine.voicePeaks
   const voice = useMemo(() => (base ? track.parts.filter(p => !p.hold).map(p => {
     const end = Math.min(p.b, base.buffer.duration)
     return { at: p.at, len: (end - p.a) / p.rate, peaks: end > p.a ? slice(base, p.a, end) : null }
   }) : []), [base, track])
   const said = useMemo(() => words.flatMap(w => track.spans(w.s, w.e).map(x => ({ w: w.w, ...x }))).sort((a, b) => a.at - b.at), [words, track])
-  const reachable = timeline.cues.find(c => selected.has(c.id))?.id ?? timeline.cues[0]?.id
+  const reachableMusic = music.find(c => selected.has(c.id))?.id ?? music[0]?.id
+  const reachableSounds = effects.find(c => selected.has(c.id))?.id ?? effects[0]?.id
 
   return (
     <section className="tl" aria-label="Timeline">
@@ -374,6 +388,15 @@ export function TimelineView({ project, timeline, words, range, openCaption, onC
             <div className="tl-strip" style={{ width }}>
               {track.clips.map((c, i) => <ClipBlock key={c.clip.id} placed={c} zoom={zoom} nth={i + 1} selected={chosenClips.has(c.clip.id)} onGrab={grabClip} onFocus={focusClip} />)}
               {drop !== null && <span className="tl-drop" style={{ left: Math.min(width - 3, Math.max(0, drop * zoom - 1)) }} />}
+            </div>
+          </div>
+          <div className="tl-music" style={{ height: Math.max(56, music.length * LANE + 8) }} onPointerDown={e => { onSelect(new Set()); scrub(e) }}>
+            <span className="tl-gutter" onPointerDown={e => e.stopPropagation()}>Music</span>
+            <div className="tl-strip" style={{ width }}>
+              {music.flatMap((c, i) => track.heard(c, fps, engine.seconds(c) ?? 0.3).map((h, j) => (
+                <CueBlock key={`${c.id} ${j}`} cue={c} nth={j} left={h.at * zoom} width={Math.max(5, h.len * zoom)} skip={h.skip} len={h.len} sound={engine.sound(c)}
+                  failed={engine.error(c) !== null} selected={selected.has(c.id)} reachable={j === 0 && c.id === reachableMusic} top={i * LANE + 2} onGrab={grab} onFocus={focusCue} />
+              )))}
             </div>
           </div>
           <div className={`tl-voice${razor ? ' tl-razor' : ''}`} onPointerDown={razor ? splitHere : scrub}>
@@ -407,9 +430,9 @@ export function TimelineView({ project, timeline, words, range, openCaption, onC
             <span className="tl-gutter">Sounds</span>
             <div className="tl-cues" style={{ width }}>
               {project.cuts.flatMap(f => track.place(f / fps) ?? []).map(at => <span key={at} className="tl-cut" style={{ left: at * zoom }} />)}
-              {timeline.cues.flatMap(c => track.heard(c, fps, engine.seconds(c) ?? 0.3).map((h, j) => (
+              {effects.flatMap(c => track.heard(c, fps, engine.seconds(c) ?? 0.3).map((h, j) => (
                 <CueBlock key={`${c.id} ${j}`} cue={c} nth={j} left={h.at * zoom} width={Math.max(5, h.len * zoom)} skip={h.skip} len={h.len} sound={engine.sound(c)}
-                  failed={engine.error(c) !== null} selected={selected.has(c.id)} reachable={j === 0 && c.id === reachable} onGrab={grab} onFocus={focusCue} />
+                  failed={engine.error(c) !== null} selected={selected.has(c.id)} reachable={j === 0 && c.id === reachableSounds} onGrab={grab} onFocus={focusCue} />
               )))}
               {guide !== null && <span className="tl-guide" style={{ left: guide * zoom }} />}
             </div>

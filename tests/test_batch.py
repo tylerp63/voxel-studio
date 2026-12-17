@@ -64,16 +64,16 @@ def test_batch_is_capped_at_twelve_and_roblox_is_refused(web):
     assert refused.status_code == 422 and "Roblox" in refused.json()["error"]
 
 
-def test_scripts_are_written_checked_approved_then_handed_over(web):
+def test_a_good_script_is_handed_over_without_approval(web):
     a = style(web, "A").json()["id"]
     bid = web.post("/api/batch", json={"mode": "same-style", "stories": ["one", "two"], "styles": [a]}).json()["id"]
-    # no Gemini key: nothing is written, the reason is kept, and nothing can be approved
+    # no Gemini key: nothing is written, the reason is kept, and nothing is handed over
     got = batch.write_scripts(bid)
     assert all(r["status"] == "empty" and "Gemini" in r["error"] for r in got["runs"])
     assert web.post(f"/api/batch/{bid}/runs/run-1/approve").status_code == 422
-    # a writer that answers: one good script, one in the wrong format
+    # a writer that answers: one good script goes straight to the build folder, one stays empty
     got = batch.write_scripts(bid, writer=lambda story, st, refs: SCRIPT if story == "one" else "just prose")
-    assert [r["status"] for r in got["runs"]] == ["written", "empty"]
+    assert [r["status"] for r in got["runs"]] == ["handed-off", "empty"]
     assert web.put(f"/api/batch/{bid}/runs/run-1/script", json={"script": "not a script"}).status_code == 422
     done = web.post(f"/api/batch/{bid}/runs/run-1/approve").json()
     assert done["runs"][0]["status"] == "handed-off"

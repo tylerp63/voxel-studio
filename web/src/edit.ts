@@ -1,5 +1,14 @@
-import { DEFAULT_CUE } from './types.ts'
+import { DEFAULT_CUE, soundName } from './types.ts'
 import type { Cue, Source, Timeline } from './types.ts'
+
+function isMusic(c: Cue): boolean {
+  if (c.source.kind === 'mc') {
+    const folder = c.source.path.split('/')[0].toLowerCase()
+    return folder === 'music' || folder === 'musics'
+  }
+  const name = soundName(c.source).toLowerCase()
+  return name.includes('music') && !name.includes('no music')
+}
 
 /** Undo history. Each step is a whole timeline: they share the cues that did not change. */
 export interface History {
@@ -51,16 +60,16 @@ export const removeCues = (t: Timeline, ids: ReadonlySet<string>): Timeline =>
 export const MAX_LANE = 60
 
 /** The first lane from `from` down with room for a sound of `frames` at `frame`. */
-export function freeLane(cues: Cue[], frame: number, frames: number, lengthOf: (c: Cue) => number, from = 0): number {
+export function freeLane(cues: Cue[], frame: number, frames: number, lengthOf: (c: Cue) => number, isMusic?: (c: Cue) => boolean, from = 0): number {
   for (let lane = from; lane < MAX_LANE; lane++)
-    if (!cues.some(c => c.lane === lane && c.frame < frame + frames && frame < c.frame + lengthOf(c))) return lane
+    if (!cues.some(c => c.lane === lane && (!isMusic || !isMusic(c)) && c.frame < frame + frames && frame < c.frame + lengthOf(c))) return lane
   return MAX_LANE
 }
 
 export const newId = () => `u${crypto.randomUUID().slice(0, 8)}`
 
 export function addCue(t: Timeline, source: Source, frame: number, frames: number, lengthOf: (c: Cue) => number): [Timeline, Cue] {
-  const cue: Cue = { ...DEFAULT_CUE, id: newId(), source, frame, lane: freeLane(t.cues, frame, frames, lengthOf) }
+  const cue: Cue = { ...DEFAULT_CUE, id: newId(), source, frame, lane: freeLane(t.cues, frame, frames, lengthOf, source.kind === 'mc' ? isMusic : undefined) }
   return [{ ...t, cues: [...t.cues, cue] }, cue]
 }
 
@@ -70,7 +79,7 @@ export function duplicateCues(t: Timeline, ids: ReadonlySet<string>, lengthOf: (
   for (const c of t.cues) {
     if (!ids.has(c.id)) continue
     const frame = Math.min(c.frame + lengthOf(c), t.frames - 1)
-    const copy = { ...c, id: newId(), frame, lane: freeLane(cues, frame, lengthOf(c), lengthOf, c.lane) }
+    const copy = { ...c, id: newId(), frame, lane: freeLane(cues, frame, lengthOf(c), lengthOf, undefined, c.lane) }
     cues.push(copy)
     made.push(copy.id)
   }
@@ -83,7 +92,7 @@ export function pasteCues(t: Timeline, copied: Cue[], frame: number, lengthOf: (
   const first = Math.min(...copied.map(c => c.frame))
   const made = copied.map(c => {
     const at = Math.min(t.frames - 1, frame + c.frame - first)
-    const copy = { ...c, id: newId(), frame: at, lane: freeLane(cues, at, lengthOf(c), lengthOf, c.lane) }
+    const copy = { ...c, id: newId(), frame: at, lane: freeLane(cues, at, lengthOf(c), lengthOf, undefined, c.lane) }
     cues.push(copy)
     return copy.id
   })

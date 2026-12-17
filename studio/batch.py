@@ -175,7 +175,7 @@ def _public(b: dict) -> dict:
 
 
 def estimate(b: dict) -> dict:
-    spoken = [r for r in b["runs"] if r["status"] in ("empty", "written", "approved")]
+    spoken = [r for r in b["runs"] if r["status"] in ("empty", "written", "handed-off", "done")]
     per = sum(len(" ".join(_LINE.findall(r["script"]))) if r.get("script") else 600 for r in spoken)
     return {"videos": len(b["runs"]), "credits": per * CREDITS_PER_CHAR,
             "note": "About one ElevenLabs credit per spoken character, an estimate. A video without a script yet counts as 600."}
@@ -250,38 +250,57 @@ def write_scripts(batch_id: str, writer=None) -> dict:
             err = ""
         except (NotReady, WriterFailed) as e:
             script, err = "", str(e)
-        def put(_b, run, script=script, err=err):
-            if run["status"] == "empty":
-                run["script"], run["error"] = script, err
-                run["status"] = "written" if script else "empty"
+        def put(b, run, script=script, err=err):
+            if run["status"] != "empty":
+                return
+            run["script"], run["error"] = script, err
+            if not script:
+                return
+            try:
+                _hand_over(b, run)
+            except (OSError, IOError) as e:
+                run["status"] = "written"
+                run["error"] = f"Could not save: {e}"
         _mutate(batch_id, r["id"], put)
     return one(batch_id)
 
 
 def edit_script(batch_id: str, run_id: str, text: str) -> dict:
     script = check_script(text)
-    def put(_b, run):
+    def put(b, run):
         if run["status"] in ("handed-off", "done"):
             raise NotReady("This script was already handed over.")
-        run.update(script=script, status="written", error="")
+        run.update(script=script, error="")
+        try:
+            _hand_over(b, run)
+        except (OSError, IOError) as e:
+            run["status"] = "written"
+            run["error"] = f"Could not save: {e}"
     _mutate(batch_id, run_id, put)
     return one(batch_id)
 
 
+def _hand_over(b: dict, run: dict) -> None:
+    """A finished script goes straight to the build folder. There is no separate approval."""
+    style = next(s for s in _read("styles") if s["id"] == run["style"])
+    folder = paths.DATA / "handoff" / f"{b['id']}-{run['id']}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "SCRIPT.md").write_text(run["script"] + "\n", encoding="utf-8")
+    cast = [c for c in _read("characters") if c["id"] in style["characters"]]
+    (folder / "STYLE.json").write_text(json.dumps({"story": run["story"], "style": style, "characters": cast,
+                                                   "references": [x for x in _read("references") if x["id"] in b["references"]]}, indent=2), encoding="utf-8")
+    run["status"] = "handed-off"
+    run["handoff"] = str(folder)
+
+
 def approve(batch_id: str, run_id: str) -> dict:
-    """Approval is the only way a script reaches the engine. It writes the locked script and style next to each other."""
+    """Kept so an older screen can still hand over a script that was saved by hand."""
     def put(b, run):
-        if run["status"] != "written":
-            raise NotReady("Only a written script can be approved.")
-        style = next(s for s in _read("styles") if s["id"] == run["style"])
-        folder = paths.DATA / "handoff" / f"{b['id']}-{run['id']}"
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "SCRIPT.md").write_text(run["script"] + "\n", encoding="utf-8")
-        cast = [c for c in _read("characters") if c["id"] in style["characters"]]
-        (folder / "STYLE.json").write_text(json.dumps({"story": run["story"], "style": style, "characters": cast,
-                                                       "references": [x for x in _read("references") if x["id"] in b["references"]]}, indent=2), encoding="utf-8")
-        run["status"] = "handed-off"
-        run["handoff"] = str(folder)
+        if run["status"] == "handed-off":
+            return
+        if run["status"] != "written" or not run.get("script"):
+            raise NotReady("Only a written script can be handed over.")
+        _hand_over(b, run)
     _mutate(batch_id, run_id, put)
     return one(batch_id)
 
@@ -291,7 +310,7 @@ def link_project(batch_id: str, run_id: str, slug: str) -> dict:
     paths.project(slug)
     def put(_b, run):
         if run["status"] not in ("handed-off", "done"):
-            raise NotReady("Approve the script first.")
+            raise NotReady("Hand the script over first.")
         run.update(slug=slug, status="done")
     _mutate(batch_id, run_id, put)
     return one(batch_id)
