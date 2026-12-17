@@ -127,7 +127,7 @@ function Queue() {
   return (
     <section className="plan" aria-label="Queue">
       <h2>Queue</h2>
-      <p className="dim">Exports, shot renders, voice lines and YouTube drafts wait here. Only one runs at a time, so they do not fight over the graphics card.</p>
+      <p className="dim">Exports, shot renders, voice lines, YouTube drafts and TikTok inbox drafts wait here. Only one runs at a time, so they do not fight over the graphics card.</p>
       {!rows && <p className="dim">Loading the queue...</p>}
       {rows && active.length === 0 && recent.length === 0 && <p className="dim">Nothing is waiting.</p>}
       <ul className="side-list">

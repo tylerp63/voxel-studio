@@ -100,6 +100,13 @@ export const api = {
   saveIdea: (idea: Idea) => json<Idea>(`/api/ideas/${encodeURIComponent(idea.id)}`, { method: 'PUT', ...body({ line: idea.line, channel: idea.channel, day: idea.day, note: idea.note }) }),
   removeIdea: (id: string) => json<{ ok: boolean }>(`/api/ideas/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   queue: () => json<QueueJob[]>('/api/jobs'),
+
+  tiktokSignIn: (id: string, onStep: (s: Step) => void) => job<string>(`/api/channels/${id}/tiktok-sign-in`, {}, onStep),
+  tiktokPreview: (slug: string, account: string, title: string) =>
+    json<{ file: string; kind: 'export' | 'original'; warning: string | null; signedIn: boolean }>(`${at(slug)}/tiktok?account=${encodeURIComponent(account)}&title=${encodeURIComponent(title)}`),
+  /** Sends an inbox draft. Only call it after the user pressed the button that says so. */
+  tiktok: (slug: string, account: string, title: string, onStep: (s: Step) => void) =>
+    job<{ publishId: string; file: string; kind: string; warning: string | null; note: string }>(`${at(slug)}/tiktok`, body({ account, title, confirmed: true }), onStep),
 }
 
 export interface Idea {
@@ -131,4 +138,6 @@ export interface Channel {
   signedIn: boolean
   savedSignIn: boolean
   canSignIn: boolean
+  tiktokSignedIn: boolean
+  tiktokCanSignIn: boolean
 }

@@ -35,8 +35,8 @@ function Card({ row, onChange, onError }: { row: Channel; onChange: (c: Channel)
   const save = () => {
     api.saveChannel(draft).then(saved => { onChange(saved); setDraft(saved); setNote('Saved') }, (e: Error) => onError(e.message))
   }
-  const sign = (work: Promise<Channel | string>) => {
-    setNote('Waiting for YouTube...')
+  const sign = (work: Promise<Channel | string>, waiting: string) => {
+    setNote(waiting)
     work.then(() => api.channels().then(all => { const next = all.find(x => x.id === row.id); if (next) { onChange(next); setDraft(next) } setNote('Signed in') }), (e: Error) => { setNote(null); onError(e.message) })
   }
 
@@ -65,8 +65,9 @@ function Card({ row, onChange, onError }: { row: Channel; onChange: (c: Channel)
       <p className="dim">{draft.signedIn ? 'YouTube is signed in for this channel.' : 'YouTube is not signed in for this channel.'}{note ? ` ${note}` : ''}</p>
       <div className="ed-row">
         <button type="submit">Save</button>
-        {!draft.signedIn && draft.savedSignIn && <button type="button" onClick={() => sign(api.useSavedSignIn(row.id))}>Use the saved sign-in</button>}
-        {!draft.signedIn && <button type="button" disabled={!draft.canSignIn} onClick={() => sign(api.signIn(row.id, () => {}))}>{draft.canSignIn ? 'Sign in' : 'Sign-in file missing'}</button>}
+        {!draft.signedIn && draft.savedSignIn && <button type="button" onClick={() => sign(api.useSavedSignIn(row.id), 'Waiting for YouTube...')}>Use the saved sign-in</button>}
+        {!draft.signedIn && <button type="button" disabled={!draft.canSignIn} onClick={() => sign(api.signIn(row.id, () => {}), 'Waiting for YouTube...')}>{draft.canSignIn ? 'Sign in' : 'Sign-in file missing'}</button>}
+        {!draft.tiktokSignedIn && <button type="button" disabled={!draft.tiktokCanSignIn} onClick={() => sign(api.tiktokSignIn(row.id, () => {}), 'Waiting for TikTok...')}>{draft.tiktokCanSignIn ? 'Sign in to TikTok' : 'TikTok app missing'}</button>}
       </div>
     </form>
   )

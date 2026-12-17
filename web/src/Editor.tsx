@@ -13,6 +13,7 @@ import type { Range } from './pacing.ts'
 import { Progress } from './panels/Ask.tsx'
 import { Captions } from './panels/Captions.tsx'
 import { Clips } from './panels/Clips.tsx'
+import { TiktokDraft } from './panels/TiktokDraft.tsx'
 import { YoutubeDraft } from './panels/YoutubeDraft.tsx'
 import { Doctor } from './panels/Doctor.tsx'
 import { Inspector } from './panels/Inspector.tsx'
@@ -419,6 +420,7 @@ function Workspace({ project, engine, onClose, onReload }: Props & { engine: Eng
         <button className="quiet" onClick={toOriginal} title="Puts everything back as it was before the Studio. You can undo it.">Back to original</button>
         <button disabled={exporting.kind === 'running' || save.kind === 'conflict'} onClick={() => void runTest()} title="Makes a small copy with every change in it, to watch before you export">Quick test</button>
         <YoutubeDraft slug={project.slug} title={project.title} />
+        <TiktokDraft slug={project.slug} title={project.title} />
         <button className="primary" disabled={exporting.kind === 'running' || save.kind === 'conflict'} onClick={() => void runExport()}>Export video</button>
       </header>
 

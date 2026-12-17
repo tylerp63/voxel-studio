@@ -93,9 +93,11 @@ def _write(rows: list[dict]) -> None:
 
 def listed() -> list[dict]:
     """What the screen shows. Sign-in is a yes or no. The saved sign-in itself is never read."""
+    from . import tiktok
     saved = (youtube_dir() / "token.json").is_file()
     ready = (youtube_dir() / "client_secret.json").is_file()
-    return [row | {"signedIn": token_path(row["id"]).is_file(), "savedSignIn": saved, "canSignIn": ready} for row in _read()]
+    tiktok_ready = tiktok.can_sign_in()
+    return [row | {"signedIn": token_path(row["id"]).is_file(), "savedSignIn": saved, "canSignIn": ready, "tiktokSignedIn": tiktok.signed_in(row["id"]), "tiktokCanSignIn": tiktok_ready} for row in _read()]
 
 
 def one(account: str) -> dict:
@@ -113,6 +115,14 @@ def update(account: str, name: str, topic: str, voice: str, look: str, hooks: li
     row.update(name=_text(name, row["name"], 60), topic=_text(topic, row["topic"], 120), voice=_text(voice, row["voice"], 160), look=_text(look, row["look"], 160), hooks=_lines(hooks))
     _write(rows)
     return one(account)
+
+
+def remember(account: str, title: str) -> None:
+    """Keep a title that was sent, so a later draft can warn about a repeat."""
+    rows = _read()
+    target = next(x for x in rows if x["id"] == account)
+    target["sent"] = _lines([title, *target["sent"]])
+    _write(rows)
 
 
 def warning(account: str, title: str) -> str | None:

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from studio import channels, cues, ideas, importer, jobs, media, paths, store, uploads
+from studio import channels, cues, ideas, importer, jobs, media, paths, store, tiktok, uploads
 from studio.app import app
 from studio.paths import Project, sfx
 
@@ -21,6 +21,9 @@ def web(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "DATA", data)
     monkeypatch.setattr(store, "DATA", data)
     monkeypatch.setattr(channels, "DATA", data)
+    monkeypatch.setenv("VOXEL_TIKTOK_DIR", str(tmp_path / "tiktok"))
+    monkeypatch.delenv("TIKTOK_CLIENT_KEY", raising=False)
+    monkeypatch.delenv("TIKTOK_CLIENT_SECRET", raising=False)
     p = Project(SLUG)
     (p.dir / "audio").mkdir(parents=True)
     p.video.parent.mkdir(parents=True)
@@ -281,3 +284,52 @@ def test_the_queue_names_the_job_and_keeps_the_next_one_waiting(web):
                 return
             time.sleep(0.05)
         raise AssertionError("the waiting job never ran")
+
+
+def test_a_result_that_was_already_ready_is_not_shown_on_the_queue():
+    made = jobs.done("already there")
+    assert all(row["id"] != made["id"] for row in jobs.board())
+
+
+def test_tiktok_chunk_sizes_follow_the_published_limits():
+    assert tiktok.plan(4_194_304) == (4_194_304, 1)
+    assert tiktok.plan(50_000_123) == (50_000_123, 1)
+    assert tiktok.plan(64 * 1024 * 1024) == (64 * 1024 * 1024, 1)
+    assert tiktok.plan(65 * 1024 * 1024) == (10 * 1024 * 1024, 6)
+
+
+def test_a_tiktok_draft_does_nothing_until_it_is_confirmed(web, monkeypatch):
+    monkeypatch.setattr(tiktok, "_request", lambda *a, **k: pytest.fail("tiktok was called"))
+    refused = web.post("/api/projects/tiny-test/tiktok", json={"account": "channel-1", "title": "Hello", "confirmed": False})
+    assert refused.status_code == 400 and "not confirmed" in refused.json()["error"]
+
+
+def test_a_tiktok_inbox_draft_never_uses_the_public_post(web, monkeypatch, tmp_path):
+    folder = tmp_path / "tiktok"
+    folder.mkdir()
+    (folder / "token-channel-1.json").write_text(json.dumps({"access_token": "act.not-real", "expires_at": 9e12}), encoding="utf-8")
+    web.p.exports.mkdir(parents=True)
+    (web.p.exports / "cut.mp4").write_bytes(b"12345678")
+    seen = []
+
+    def fake(method, url, headers, body=None, timeout=120):
+        seen.append((method, url, body))
+        assert "act.not-real" not in url
+        if url == tiktok.INBOX:
+            assert b"post_info" not in body and b"privacy" not in body
+            return 200, {}, json.dumps({"data": {"publish_id": "p1", "upload_url": "https://upload.us.tiktokapis.com/video/?upload_id=1"}, "error": {"code": "ok"}}).encode()
+        if url.startswith("https://upload.us.tiktokapis.com/"):
+            assert headers["Content-Range"] == "bytes 0-7/8"
+            return 201, {}, b""
+        if url == tiktok.STATUS:
+            return 200, {}, json.dumps({"data": {"status": "SEND_TO_USER_INBOX"}, "error": {"code": "ok"}}).encode()
+        raise AssertionError(url)
+
+    monkeypatch.setattr(tiktok, "_request", fake)
+    job = wait(web, web.post("/api/projects/tiny-test/tiktok", json={"account": "channel-1", "title": "Hello there", "confirmed": True}))
+    assert job["state"] == "done", job
+    text = json.dumps(job)
+    assert "act.not-real" not in text and "publish/video/init" not in text
+    assert job["result"]["note"].startswith("It is in your TikTok inbox")
+    assert seen[0][1] == tiktok.INBOX
+    assert channels.warning("channel-1", "Hello there")

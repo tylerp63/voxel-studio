@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import numpy as np
 
-from . import captions, channels, cues, ideas, importer, jobs, media, picture, shots, store, uploads, voice
+from . import captions, channels, cues, ideas, importer, jobs, media, picture, shots, store, tiktok, uploads, voice
 from .keyfile import load_elevenlabs_key
 from .paths import DATA, HOME, NotFound, inside, project, projects, sfx
 
@@ -51,6 +51,7 @@ app.add_exception_handler(voice.CannotSpeak, problem(422))
 app.add_exception_handler(channels.NeedYes, problem(400))
 app.add_exception_handler(channels.NotReady, problem(422))
 app.add_exception_handler(ideas.NotReady, problem(422))
+app.add_exception_handler(tiktok.NotReady, problem(422))
 app.add_exception_handler(ValidationError, lambda _r, e: JSONResponse({"error": f"this project's timeline is damaged: {e.errors()[0]['msg']}"}, 422))
 
 
@@ -116,6 +117,26 @@ def save_idea(idea_id: str, line: Annotated[str, StringConstraints(strip_whitesp
 def delete_idea(idea_id: str):
     ideas.remove(idea_id)
     return {"ok": True}
+
+
+@app.post("/api/channels/{account}/tiktok-sign-in")
+def tiktok_sign_in(account: str):
+    return jobs.start(f"tiktok-auth {account}", lambda: tiktok.sign_in(account))
+
+
+@app.get("/api/projects/{slug}/tiktok")
+def tiktok_preview(slug: str, account: Annotated[str, Query()], title: Annotated[str, Query()] = ""):
+    p = project(slug)
+    path, kind = channels.video_for(p)
+    return {"file": path.name, "kind": kind, "warning": channels.warning(account, title) if title.strip() else None, "signedIn": tiktok.signed_in(account)}
+
+
+@app.post("/api/projects/{slug}/tiktok")
+def tiktok_draft(slug: str, account: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40), Body()], title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100), Body()], confirmed: Annotated[bool, Body()] = False):
+    if not confirmed:
+        raise channels.NeedYes("This sends a TikTok inbox draft and was not confirmed.")
+    p = project(slug)
+    return jobs.start(f"tiktok {slug} {account}", lambda: tiktok.send_inbox(p, account, title))
 
 
 @app.get("/api/projects")

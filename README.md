@@ -32,7 +32,13 @@ The home screen has two starter channels. Their names, topics, voice notes and l
 
 The home screen keeps a list of one-line ideas. Put one on a day this week and it stays there. That calendar does not start a Minecraft render.
 
-The queue shows exports, shot renders, new voice lines and private YouTube drafts. Only one of those runs at a time.
+The queue shows exports, shot renders, new voice lines, private YouTube drafts and TikTok inbox drafts. Only one of those runs at a time.
+
+## TikTok
+
+**TikTok draft**, in an open short, sends the newest exported video to your TikTok inbox. If nothing has been exported, it uses the finished video already on disk. You finish the draft in the TikTok app. It cannot post publicly. The title is remembered here so a repeat can warn you. TikTok asks for the caption when you finish the draft.
+
+Sign-in needs a TikTok developer app with the Content Posting API and the video.upload permission. In that app, register this redirect exactly: `http://127.0.0.1:53682/callback`. The client key and secret stay out of the studio. Each channel keeps its own sign-in. The saved sign-in is never shown.
 
 ## The tabs
 
