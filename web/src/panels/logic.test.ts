@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
   categoryCounts, formatLength, mcRow, parseNumber, pitchToSemitones, queryWords, roundTo,
-  scrollTopToReveal, searchRows, semitonesToPitch, windowRange,
+  runStatusWords, scrollTopToReveal, searchRows, semitonesToPitch, windowRange,
 } from './logic.ts'
+
+describe('run status', () => {
+  it('says each status in plain words', () => {
+    expect(runStatusWords('empty')).toBe('No script yet')
+    expect(runStatusWords('written')).toBe('Script saved, not handed over')
+    expect(runStatusWords('handed-off')).toBe('Script ready. Video not built yet.')
+    expect(runStatusWords('done')).toBe('Video ready')
+    expect(runStatusWords('weird')).toBe('Status unknown')
+  })
+})
 
 const rows = ['block/anvil/land1.ogg', 'block/anvil/use.ogg', 'mob/cow/say_hurt.ogg', 'step/grass1.ogg'].map(mcRow)
 

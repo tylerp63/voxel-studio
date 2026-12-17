@@ -84,6 +84,17 @@ export function parseNumber(text: string, min: number, max: number): number | nu
 export const pitchToSemitones = (pitch: number): number => 12 * Math.log2(pitch)
 export const semitonesToPitch = (st: number): number => 2 ** (st / 12)
 
+/** Batch run status in plain words. Never show the raw status. */
+export function runStatusWords(status: string): string {
+  switch (status) {
+    case 'empty': return 'No script yet'
+    case 'written': return 'Script saved, not handed over'
+    case 'handed-off': return 'Script ready. Video not built yet.'
+    case 'done': return 'Video ready'
+    default: return 'Status unknown'
+  }
+}
+
 /** 83.4 -> "1:23". */
 export function formatLength(seconds: number): string {
   const s = Math.round(seconds)

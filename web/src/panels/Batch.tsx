@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { runStatusWords } from './logic.ts'
 
 interface Ref { id: string; kind: string; label: string; value: string }
 interface Char { id: string; world: string; name: string }
@@ -54,18 +55,19 @@ function Library({ lib, act, part }: { lib: Library; act: Act; part: 'both' | 's
   const pick = (id: string) => setSt({ ...st, characters: st.characters.includes(id) ? st.characters.filter(x => x !== id) : [...st.characters, id] })
   return (
     <details className="batch-block" open>
-      <summary>{part === 'styles' ? 'Styles' : part === 'characters' ? 'Characters' : 'References, characters and styles'}</summary>
-      {part !== 'styles' && part !== 'characters' && <h3>References</h3>}
+      <summary>{part === 'styles' ? 'Styles' : part === 'characters' ? 'Characters' : 'Notes and links, characters and styles'}</summary>
+      {part !== 'styles' && part !== 'characters' && <h3>Notes and links</h3>}
       {part === 'both' && <>
       <ul>{lib.references.map(r => <li key={r.id}>{r.kind}: {r.label} <button onClick={() => act(call(`/api/batch/references/${r.id}`, 'DELETE'))}>Remove</button></li>)}</ul>
-      <select value={ref.kind} onChange={e => setRef({ ...ref, kind: e.target.value })}><option value="link">Link</option><option value="note">Note</option><option value="file">File path</option></select>
+      <select value={ref.kind} onChange={e => setRef({ ...ref, kind: e.target.value })}><option value="link">Link</option><option value="note">Note</option></select>
       <input placeholder="Label" value={ref.label} onChange={e => setRef({ ...ref, label: e.target.value })} />
-      <input placeholder="Link, note or file path" value={ref.value} onChange={e => setRef({ ...ref, value: e.target.value })} />
-      <button onClick={() => act(call('/api/batch/references', 'POST', ref).then(() => setRef({ ...ref, label: '', value: '' })))}>Save reference</button>
+      <input placeholder="Link or note" value={ref.value} onChange={e => setRef({ ...ref, value: e.target.value })} />
+      <button onClick={() => act(call('/api/batch/references', 'POST', ref).then(() => setRef({ ...ref, label: '', value: '' })))}>Save note or link</button>
       </>}
       {(part === 'both' || part === 'characters') && <>
       <h3>Characters</h3>
       <p className="dim">A character is a 3D file, kept separate for Minecraft and Roblox.</p>
+      {part === 'characters' && <p className="dim">Optional. Styles work without a character.</p>}
       <div className="avatar-grid">
         {lib.characters.map(c => (
           <article key={c.id} className="avatar-card">
@@ -75,6 +77,9 @@ function Library({ lib, act, part }: { lib: Library; act: Act; part: 'both' | 's
             <button type="button" className="quiet" onClick={() => act(call(`/api/batch/characters/${c.id}`, 'DELETE'))}>Remove</button>
           </article>
         ))}
+      </div>
+      <details>
+        <summary>Add your own 3D file</summary>
         <form className="avatar-card avatar-new" onSubmit={e => e.preventDefault()}>
           <strong>Add a character</strong>
           <input placeholder="Name" aria-label="Character name" value={cn.name} onChange={e => setCn({ ...cn, name: e.target.value })} />
@@ -85,7 +90,7 @@ function Library({ lib, act, part }: { lib: Library; act: Act; part: 'both' | 's
             e.target.value = ''
           }} />
         </form>
-      </div>
+      </details>
       </>}
       {(part === 'both' || part === 'styles') && <>
       <h3>Styles</h3>
@@ -138,7 +143,7 @@ function Grid({ b, lib, act, exports }: { b: Batch; lib: Library; act: Act; expo
   }
   return (
     <details className="batch-block" open>
-      <summary>{b.id}: {b.estimate.videos} video{b.estimate.videos === 1 ? '' : 's'}, about {b.estimate.credits} ElevenLabs credits</summary>
+      <summary>{b.id}: {b.estimate.videos} video{b.estimate.videos === 1 ? '' : 's'}, about {b.estimate.credits} voice credits</summary>
       <p className="dim">{b.estimate.note}</p>
       <button disabled={busy} onClick={write}>{busy ? 'Writing...' : 'Write missing scripts with Gemini'}</button>
       <button onClick={() => act(call(`/api/batch/${b.id}`, 'DELETE'))}>Delete batch</button>
@@ -152,14 +157,20 @@ function RunCard({ b, r, style, act, hasExport }: { b: Batch; r: Run; style: str
   useEffect(() => setText(r.script), [r.script])
   const locked = r.status === 'handed-off' || r.status === 'done'
   const base = `/api/batch/${b.id}/runs/${r.id}`
+  const [busy, setBusy] = useState(false)
+  const writeAgain = () => {
+    setBusy(true)
+    act(call(`${base}/redo`, 'POST').finally(() => setBusy(false)), 'Script written again')
+  }
   return (
     <div className="channel-card">
       <strong>{r.story}</strong>
-      <div className="dim">{style} · {r.status}</div>
+      <div className="dim">{style} · {runStatusWords(r.status)}</div>
       {r.error && <p className="pick-state error">{r.error}</p>}
       <textarea rows={8} disabled={locked} value={text} placeholder="B01 | First spoken line" onChange={e => setText(e.target.value)} />
       {!locked && <button onClick={() => act(call(`${base}/script`, 'PUT', { script: text }), 'Script saved')}>Save script</button>}
-      {locked && !r.slug && <p className="dim">Ready to build. Once the video exists, link its project below.</p>}
+      {r.status === 'handed-off' && !r.slug && <button type="button" disabled={busy} onClick={writeAgain}>{busy ? 'Writing...' : 'Write again'}</button>}
+      {locked && !r.slug && <p className="dim">Once the video exists, open the advanced section below to link it.</p>}
       {locked && <LinkProject base={base} slug={r.slug} act={act} />}
       {locked && r.slug && hasExport && <button onClick={() => act(call<{ folder: string; files: string[] }>('/api/downloads/save', 'POST', { slugs: [r.slug], zip: false }).then(r => {r}), 'Downloaded')}>Download</button>}
     </div>
@@ -168,7 +179,12 @@ function RunCard({ b, r, style, act, hasExport }: { b: Batch; r: Run; style: str
 
 function LinkProject({ base, slug, act }: { base: string; slug: string | null; act: Act }) {
   const [v, setV] = useState(slug ?? '')
-  return <div><input placeholder="Project name" value={v} onChange={e => setV(e.target.value)} /><button onClick={() => act(call(`${base}/link`, 'POST', { slug: v }), 'Linked')}>Link finished video</button></div>
+  return (
+    <details>
+      <summary>Advanced: link a finished video</summary>
+      <div><input placeholder="Project name" value={v} onChange={e => setV(e.target.value)} /><button onClick={() => act(call(`${base}/link`, 'POST', { slug: v }), 'Linked')}>Link finished video</button></div>
+    </details>
+  )
 }
 
 function Downloads({ dl, act }: { dl: Exports | null; act: Act }) {

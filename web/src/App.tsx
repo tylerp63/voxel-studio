@@ -11,7 +11,7 @@ const slugInUrl = () => {
 }
 
 type View = 'home' | 'styles' | 'characters'
-type Mode = 'create' | 'edit' | 'effects'
+type Mode = 'create' | 'edit'
 const NAV: { id: View; label: string; icon: string }[] = [
   { id: 'home', label: 'Home', icon: '\u2302' },
   { id: 'styles', label: 'Styles', icon: '\u25A6' },
@@ -78,16 +78,16 @@ export function App() {
           <>
             <header className="page-head">
               <div className="tabs" role="tablist">
-                {(['create', 'edit', 'effects'] as const).map(id => (
+                {(['create', 'edit'] as const).map(id => (
                   <button key={id} type="button" role="tab" className={mode === id ? 'tab on' : 'tab'} aria-selected={mode === id} onClick={() => setMode(id)}>
-                    {id === 'create' ? 'Create video' : id === 'edit' ? 'Edit video' : 'Effects'}
+                    {id === 'create' ? 'Create video' : 'Edit video'}
                   </button>
                 ))}
               </div>
             </header>
             {mode === 'edit'
               ? <ProjectPicker onOpen={slug => void open(slug)} opening={opening} />
-              : <StudioPanel mode={mode} onEdit={() => setMode('edit')} onMade={() => setBatchRefresh(b => b + 1)} />}
+              : <StudioPanel onMade={() => setBatchRefresh(b => b + 1)} />}
             {mode === 'create' && <><h2 className="page-head">History</h2><Batch key={batchRefresh} part="grid" /><ProjectPicker onOpen={slug => void open(slug)} opening={opening} /></>}
           </>
         )}

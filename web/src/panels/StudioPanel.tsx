@@ -11,8 +11,8 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   return answer as T
 }
 
-/** Create, edit, or effects. Generate writes scripts and hands them over. It does not render. */
-export function StudioPanel({ mode, onEdit, onMade }: { mode: 'create' | 'effects'; onEdit: () => void; onMade?: () => void }) {
+/** Write a script from a line and a style. It does not render. */
+export function StudioPanel({ onMade }: { onMade?: () => void }) {
   const [styles, setStyles] = useState<StyleRow[]>([])
   const [refs, setRefs] = useState<RefRow[]>([])
   const [picked, setPicked] = useState<string[]>([])
@@ -28,8 +28,9 @@ export function StudioPanel({ mode, onEdit, onMade }: { mode: 'create' | 'effect
 
   useEffect(() => {
     json<{ styles: StyleRow[]; references: RefRow[] }>('/api/batch/library').then(l => {
-      const ready = l.styles.filter(s => s.ready)
-      setStyles(ready)
+      const ready = l.styles.filter(s => s.ready && s.world === 'minecraft')
+      const roblox = l.styles.filter(s => s.world === 'roblox')
+      setStyles([...ready, ...roblox])
       setRefs(l.references)
       setStyle(ready[0]?.id ?? '')
     }, (e: Error) => setError(e.message))
@@ -84,23 +85,14 @@ export function StudioPanel({ mode, onEdit, onMade }: { mode: 'create' | 'effect
     }
   }
 
-  if (mode === 'effects') {
-    return (
-      <section className="gen" aria-label="Effects">
-        <p>Effects sit on the timeline of a video you already have: captions, a freeze frame, music, and the orange tools.</p>
-        <button type="button" className="gen-go" onClick={onEdit}>Open a video</button>
-      </section>
-    )
-  }
-
   const ok = story.trim() !== '' && style !== '' && !busy
   return (
     <section className="gen" aria-label="Create video">
-      <p className="dim">A Minecraft short from a line, a style, and optional references. Generate writes the script and hands it over. It does not render.</p>
+      <p className="dim">Describe your short and pick a look. This writes the script. This app does not make the video yet; it is built outside the app from the handed-off script.</p>
       {error && <p className="promptbar-error" role="alert">{error}</p>}
       {note && <p role="status">{note}</p>}
       <details className="gen-refs">
-        <summary>Add a quick reference</summary>
+        <summary>Add a note or link (optional)</summary>
         <select value={refKind} onChange={e => setRefKind(e.target.value)} aria-label="Reference type"><option value="link">Link</option><option value="note">Note</option></select>
         <input placeholder="Label" value={refLabel} onChange={e => setRefLabel(e.target.value)} />
         <input placeholder={refKind === 'link' ? 'https://...' : 'Text'} value={refValue} onChange={e => setRefValue(e.target.value)} />
@@ -120,10 +112,11 @@ export function StudioPanel({ mode, onEdit, onMade }: { mode: 'create' | 'effect
         <textarea rows={3} value={story} aria-label="Story" placeholder="One line for the story" onChange={e => setStory(e.target.value)} />
       </label>
       <div className="style-chips" role="listbox" aria-label="Style">
-        {styles.length === 0 && <span className="dim">Save a Minecraft style under Styles first.</span>}
-        {styles.map(s => (
-          <button key={s.id} type="button" className="chip" role="option" aria-selected={style === s.id} onClick={() => setStyle(s.id)}>{s.name}</button>
-        ))}
+        {styles.length === 0 && <span className="dim">Add a style under Styles.</span>}
+        {styles.map(s => s.world === 'roblox'
+          ? <button key={s.id} type="button" className="chip" role="option" aria-disabled="true" aria-selected={false}>{`${s.name} (Roblox, coming soon)`}</button>
+          : <button key={s.id} type="button" className="chip" role="option" aria-selected={style === s.id} onClick={() => setStyle(s.id)}>{s.name}</button>
+        )}
       </div>
       <div className="promptbar-row">
         <label className="chip">Videos
@@ -133,7 +126,7 @@ export function StudioPanel({ mode, onEdit, onMade }: { mode: 'create' | 'effect
         </label>
         <span className="chip">Length follows the script</span>
       </div>
-      <button type="button" className="gen-go" disabled={!ok} onClick={() => void generate()}>{busy ? 'Writing…' : 'Generate'}</button>
+      <button type="button" className="gen-go" disabled={!ok} onClick={() => void generate()}>{busy ? 'Writing...' : 'Generate script'}</button>
     </section>
   )
 }

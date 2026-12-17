@@ -31,7 +31,7 @@ import { useTask } from './useTask.ts'
 interface Problem { message: string; retry: () => void }
 type Exporting = { kind: 'idle' } | { kind: 'running'; what: 'export' | 'test'; step: Step | null } | { kind: 'done'; file: ExportResult; of: Timeline } | { kind: 'failed'; message: string }
 
-const TABS = [['sound', 'Sound'], ['captions', 'Captions'], ['voice', 'Voice'], ['shots', 'Shots'], ['clips', 'Clips'], ['tips', 'Tips']] as const
+const TABS = [['sound', 'Sounds'], ['captions', 'Captions'], ['voice', 'Voice'], ['shots', 'Redo a shot'], ['clips', 'Trim and cut'], ['tips', 'Tips']] as const
 type Tab = (typeof TABS)[number][0]
 type Copied = { kind: 'clips'; clips: Clip[] } | { kind: 'sounds'; cues: Cue[] }
 const NONE: ReadonlySet<string> = new Set()

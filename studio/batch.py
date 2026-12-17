@@ -1,8 +1,9 @@
-"""Stories, styles, characters and batches. Nothing here renders: an approved script is handed to the engine's
-minecraft-story skill as a locked SCRIPT.md plus a STYLE.json, and the finished project is linked back by slug."""
+"""Stories, styles, characters and batches. Nothing here renders: a finished script is handed over to the engine's
+minecraft-story skill as a locked SCRIPT.md plus a STYLE.json, without a separate approval, and the finished project
+is linked back by slug."""
 from __future__ import annotations
 
-import itertools, json, os, re, shutil, urllib.error, urllib.request, zipfile
+import itertools, json, os, re, shutil, threading, urllib.error, urllib.request, zipfile
 from pathlib import Path
 
 from . import paths
@@ -15,6 +16,14 @@ CREDITS_PER_CHAR = 1          # ElevenLabs bills about one credit per spoken cha
 CHARACTER_EXT = (".glb", ".gltf", ".fbx", ".obj", ".png")
 CHARACTER_MAX = 50 * 1024 * 1024
 _LINE = re.compile(r"B\d{2} \| (.+)")
+STARTER_STYLES = (
+    {"name": "Calm storyteller", "voice": "calm, curious narrator", "captions": "big white words with a black outline, two at a time", "music": "soft ambient bed"},
+    {"name": "Fast hype", "voice": "fast, excited narrator", "captions": "bold yellow words, one at a time", "music": "upbeat drums"},
+    {"name": "Spooky night", "voice": "low, whispering narrator", "captions": "pale green words", "music": "dark drone"},
+)
+
+
+_SEED_LOCK = threading.Lock()
 
 
 class NotReady(Exception):
@@ -25,7 +34,16 @@ def _file(name: str) -> Path:
     return paths.DATA / "batch" / f"{name}.json"
 
 
+def _seed_styles() -> None:
+    """The three starter styles, written only when the styles file does not exist yet. Deleting them keeps them gone."""
+    with _SEED_LOCK:                                      # two first requests at once must not both seed
+        if not _file("styles").is_file():
+            _write("styles", [{"id": f"style-{n}", "world": "minecraft", "characters": []} | s for n, s in enumerate(STARTER_STYLES, 1)])
+
+
 def _read(name: str) -> list[dict]:
+    if name == "styles":                                  # every read of the style library goes through the seed
+        _seed_styles()
     f = _file(name)
     try:
         got = json.loads(f.read_text(encoding="utf-8"))
@@ -291,6 +309,45 @@ def _hand_over(b: dict, run: dict) -> None:
                                                    "references": [x for x in _read("references") if x["id"] in b["references"]]}, indent=2), encoding="utf-8")
     run["status"] = "handed-off"
     run["handoff"] = str(folder)
+
+
+def redo_script(batch_id: str, run_id: str, writer=None) -> dict:
+    """Write one new script for a handed-over run that was never built. The old script is kept unless the new one passes."""
+    writer = writer or gemini_writer
+    run = _unbuilt(batch_id, run_id)
+    style = next(s for s in _read("styles") if s["id"] == run["style"])
+    refs = [x for x in _read("references") if x["id"] in _batch(batch_id)["references"]]
+    try:
+        script = check_script(writer(run["story"], style, refs))
+    except WriterFailed as e:
+        raise NotReady(str(e)) from None
+    def put(b, r):
+        if r["status"] != "handed-off" or r.get("slug"):
+            raise NotReady("Only a script that has not been built yet can be written again.")
+        r.update(script=script, error="")
+        try:
+            _hand_over(b, r)
+        except (OSError, IOError) as e:
+            r["status"] = "written"
+            r["error"] = f"Could not save: {e}"
+    _mutate(batch_id, run_id, put)
+    return one(batch_id)
+
+
+def _batch(batch_id: str) -> dict:
+    b = next((x for x in _read("batches") if x["id"] == batch_id), None)
+    if not b:
+        raise NotFound("no such batch")
+    return b
+
+
+def _unbuilt(batch_id: str, run_id: str) -> dict:
+    run = next((r for r in _batch(batch_id)["runs"] if r["id"] == run_id), None)
+    if not run:
+        raise NotFound("no such video in this batch")
+    if run["status"] != "handed-off" or run.get("slug"):
+        raise NotReady("Only a script that has not been built yet can be written again.")
+    return run
 
 
 def approve(batch_id: str, run_id: str) -> dict:

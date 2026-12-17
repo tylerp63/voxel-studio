@@ -505,6 +505,11 @@ def batch_approve(batch_id: str, run_id: str):
     return batch.approve(batch_id, run_id)
 
 
+@app.post("/api/batch/{batch_id}/runs/{run_id}/redo")
+def batch_redo(batch_id: str, run_id: str):
+    return batch.redo_script(batch_id, run_id)   # writes one script synchronously; a failure leaves the old one as it was
+
+
 @app.post("/api/batch/{batch_id}/runs/{run_id}/link")
 def batch_link(batch_id: str, run_id: str, slug: Annotated[str, Body(embed=True)]):
     return batch.link_project(batch_id, run_id, slug)
