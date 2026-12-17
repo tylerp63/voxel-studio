@@ -25,7 +25,7 @@ interface FieldProps {
 }
 
 /** Label, slider and a number box. Typed values commit on Enter or blur; Escape restores. */
-function Field({ id, label, unit, value, min, max, slider, step, decimals, disabled, onSet, onReset, children }: FieldProps) {
+export function Field({ id, label, unit, value, min, max, slider, step, decimals, disabled, onSet, onReset, children }: FieldProps) {
   const [draft, setDraft] = useState<string | null>(null)
 
   // A value that rounds to what is already shown is not a change.
@@ -84,7 +84,7 @@ function Field({ id, label, unit, value, min, max, slider, step, decimals, disab
   )
 }
 
-const KIND_TEXT = { mc: 'Minecraft sound', el: 'Made with AI', clip: 'Recording from your original script' } as const
+const KIND_TEXT = { mc: 'Minecraft sound', el: 'Made with AI', clip: 'Recording from your original script', upload: 'Your file' } as const
 
 export function Inspector({ cue, fps, seconds, error, onChange, onPreview, onSwap, onDuplicate, onDelete }: {
   cue: Cue

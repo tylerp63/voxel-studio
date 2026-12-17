@@ -27,7 +27,7 @@ def importable(p: Project) -> bool:
     """Only a script that hands its sounds to the engine's mixer can be watched; others would write files when run."""
     if not p.sound_py.is_file():
         return False
-    src = p.sound_py.read_text(encoding="utf-8")
+    src = p.sound_py.read_text(encoding="utf-8", errors="replace")
     return "import sfx" in src and "sfx.mix_audio(" in src
 
 
@@ -133,7 +133,7 @@ def import_sound_py(p: Project, clips_dir: Path) -> Timeline:
             _write_clip(clips_dir / name, audio)
             label = getattr(source, "prompt", "") or getattr(source, "path", "") or ("Music or long bed" if len(audio) > 10 * SR else "Fixed sound")
             found = {"source": ClipSource(kind="clip", file=name, label=label), "fadeIn": 0, "fadeOut": 0,
-                     "level": min(1.0, float(np.abs(audio).max()) if len(audio) else 0.0)}
+                     "level": min(20.0, float(np.abs(audio).max()) if len(audio) else 0.0)}
         cues.append(Cue(**found, **place))
         ends.append(place["frame"] + len(audio) / SR * fps)
     return Timeline(fps=fps, frames=round(kw["duration_sec"] * fps), voice=Voice(kind="voice" if got["voice"] else "none", gain=float(kw.get("voice_gain", 1.0))),

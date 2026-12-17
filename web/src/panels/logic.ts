@@ -30,6 +30,11 @@ export function elRow(file: string): SoundRow {
   return { key: `el:${file}`, name: soundName(source), sub: '', source, hay: '', category: '' }
 }
 
+export function uploadRow(file: string, label: string): SoundRow {
+  const source: Source = { kind: 'upload', file, label }
+  return { key: `up:${file}`, name: soundName(source), sub: '', source, hay: label.toLowerCase(), category: '' }
+}
+
 /** All words must match, any order. Underscores count as spaces. */
 export function queryWords(q: string): string[] {
   return q.toLowerCase().replaceAll('_', ' ').split(/\s+/).filter(Boolean)

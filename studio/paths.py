@@ -1,7 +1,7 @@
 """Where things live. The engine's own files are read only for the Studio, except the ones listed in `Project`."""
 from __future__ import annotations
 
-import os, re, sys
+import json, os, re, sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,6 +38,23 @@ class Project:
     def words(self) -> Path: return self.dir / "audio/words.json"
     @property
     def video(self) -> Path: return self.out / "final/parts/video.mp4"
+    @property
+    def clean(self) -> Path:
+        """The same picture without captions. The engine makes it: render_final.mjs --no-captions --dir out/<slug>/no-captions"""
+        return self.out / "no-captions/parts/video.mp4"
+    @property
+    def script(self) -> Path: return self.dir / "SCRIPT.md"
+    @property
+    def tts_py(self) -> Path: return self.dir / "audio/tts.py"
+
+    @property
+    def plan(self) -> Path:
+        f = self.dir / "anim/project.json"
+        stage = json.loads(f.read_text(encoding="utf-8")).get("stage") if f.is_file() else None
+        public = ENGINE / "public"                          # as render_final.mjs reads it: with or without "public/" in front
+        f = Path(os.path.normpath(public / (stage or f"mc-preview/{self.slug}").removeprefix("public/") / "short/plan.json"))
+        return f if f.is_relative_to(public) else public / "mc-preview" / self.slug / "short/plan.json"
+
     # the only places the Studio writes outside its own data folder
     @property
     def timeline(self) -> Path: return self.dir / "audio/sfx_timeline.json"

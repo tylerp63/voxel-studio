@@ -8,6 +8,13 @@ _pool = ThreadPoolExecutor(1)
 _ids = itertools.count(1)
 _lock = threading.Lock()
 _jobs: dict[int, dict] = {}
+_here = threading.local()
+
+
+def report(note: str, progress: float | None = None) -> None:
+    """Called from inside a job: what it is doing now, and how far it is (0 to 1). Outside a job it does nothing."""
+    if j := getattr(_here, "job", None):
+        j["note"], j["progress"] = note, None if progress is None else min(1.0, max(0.0, progress))
 
 
 def start(key: str, work) -> dict:
@@ -16,7 +23,7 @@ def start(key: str, work) -> dict:
         for j in _jobs.values():
             if j["key"] == key and j["state"] in ("waiting", "running"):
                 return dict(j)
-        j = {"id": next(_ids), "key": key, "state": "waiting", "result": None, "error": None}
+        j = {"id": next(_ids), "key": key, "state": "waiting", "result": None, "error": None, "note": "", "progress": None}
         _jobs[j["id"]] = j
         for old in list(_jobs)[:-200]:
             if _jobs[old]["state"] in ("done", "failed"):
@@ -24,7 +31,7 @@ def start(key: str, work) -> dict:
         snapshot = dict(j)
 
     def run():
-        j["state"] = "running"
+        j["state"], _here.job = "running", j
         try:
             j["result"] = work()
             j["state"] = "done"
@@ -34,6 +41,14 @@ def start(key: str, work) -> dict:
             j["state"] = "failed"
     _pool.submit(run)
     return snapshot
+
+
+def done(result) -> dict:
+    """The same answer as start(), for work that turned out to be finished already."""
+    j = {"id": next(_ids), "key": "", "state": "done", "result": result, "error": None, "note": "", "progress": 1.0}
+    with _lock:
+        _jobs[j["id"]] = j
+    return dict(j)
 
 
 def get(job_id: int) -> dict | None:

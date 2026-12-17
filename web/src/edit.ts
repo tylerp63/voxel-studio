@@ -57,7 +57,7 @@ export function freeLane(cues: Cue[], frame: number, frames: number, lengthOf: (
   return MAX_LANE
 }
 
-const newId = () => `u${crypto.randomUUID().slice(0, 8)}`
+export const newId = () => `u${crypto.randomUUID().slice(0, 8)}`
 
 export function addCue(t: Timeline, source: Source, frame: number, frames: number, lengthOf: (c: Cue) => number): [Timeline, Cue] {
   const cue: Cue = { ...DEFAULT_CUE, id: newId(), source, frame, lane: freeLane(t.cues, frame, frames, lengthOf) }
@@ -89,16 +89,20 @@ export function snap(value: number, points: number[], reach: number): number {
 }
 
 const MIN_SECONDS = 0.02
+const MAX_SECONDS = 600
 
 /** Drag the left edge: the sound starts later, and what you still hear stays where it was. */
-export function trimStart(c: Cue, seconds: number, deltaSeconds: number, fps: number): Partial<Cue> {
-  const d = Math.min(Math.max(deltaSeconds, -c.offset, -c.frame / fps), seconds - MIN_SECONDS)
+export function trimStart(c: Cue, seconds: number, deltaSeconds: number, t: Pick<Timeline, 'fps' | 'frames'>): Partial<Cue> {
+  const { fps } = t
+  const least = Math.max(-c.offset, -c.frame / fps, c.dur === null ? -Infinity : c.dur - MAX_SECONDS)
+  const most = Math.max(0, Math.min(seconds - MIN_SECONDS, (t.frames - 1 - c.frame) / fps, MAX_SECONDS - c.offset))
+  const d = Math.min(Math.max(deltaSeconds, least), most)
   return { frame: c.frame + d * fps, offset: Math.max(0, c.offset + d), dur: c.dur === null ? null : c.dur - d }
 }
 
 /** Drag the right edge. Going back to the natural length forgets the trim. */
 export function trimEnd(seconds: number, deltaSeconds: number, natural: number | null): Partial<Cue> {
-  const dur = Math.min(600, Math.max(MIN_SECONDS, seconds + deltaSeconds))
+  const dur = Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, seconds + deltaSeconds))
   return { dur: natural !== null && Math.abs(dur - natural) < MIN_SECONDS ? null : dur }
 }
 

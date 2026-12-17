@@ -20,7 +20,7 @@
 .lib-banner button { background: transparent; border-color: #1d1405; color: #1d1405; }
 .lib-banner button:hover:not(:disabled) { background: rgba(0, 0, 0, .12); border-color: #1d1405; }
 .lib-tabs { display: flex; border-bottom: 1px solid var(--line); }
-.lib-tab { flex: 1; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; }
+.lib-tab { flex: 1; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 2px; font-size: 12px; min-width: 0; }
 .lib-tab[aria-selected='true'] { border-bottom-color: var(--grass); color: var(--grass); font-weight: 600; }
 .lib-tools { display: flex; gap: 6px; padding: 8px; }
 .lib-tools input { flex: 1; min-width: 0; }
@@ -39,6 +39,7 @@
 .lib-sub { font-size: 11px; }
 .lib-add { flex: none; min-height: 26px; padding: 2px 8px; }
 .lib-make { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+.lib-make input[type='file'] { font-size: 12px; max-width: 100%; }
 .lib-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
 .lib-field textarea { resize: vertical; }
 .lib-length input { width: 80px; }
@@ -47,7 +48,7 @@
 .lib-progress { display: flex; flex-direction: column; gap: 6px; }
 
 /* Inspector */
-.insp { width: 290px; height: 100%; min-height: 0; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding-bottom: 16px; }
+.insp { padding-bottom: 16px; }
 .insp-head { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-bottom: 1px solid var(--line); }
 .insp-name { font-size: 15px; overflow-wrap: anywhere; }
 .insp-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -63,3 +64,33 @@
 .insp-box input { padding-right: 22px; text-align: right; }
 .insp-unit { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); font-size: 11px; pointer-events: none; }
 .insp-check { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+
+/* Captions, voice, shots, pacing */
+.side { display: flex; flex-direction: column; gap: 10px; padding: 12px; font-size: 13px; }
+.side h2 { font-size: 15px; }
+.side h3 { margin-top: 4px; font-size: 13px; }
+.side-small { font-size: 12px; }
+.side-good { color: var(--grass); }
+.side-warn { color: var(--torch); }
+.side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.side-list:empty { display: none; }
+.side-row { width: 100%; min-width: 0; min-height: 28px; justify-content: flex-start; gap: 8px; padding: 3px 6px; background: transparent; border-color: transparent; text-align: left; }
+.side-row[aria-expanded='true'] { background: var(--raised); }
+.side-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-wrap { white-space: normal; }
+.side-line { display: flex; align-items: center; gap: 6px; }
+.side-line > button:last-child { flex: none; min-height: 26px; padding: 2px 8px; }
+.side-edit { display: flex; flex-direction: column; gap: 8px; padding: 8px 6px 12px; }
+.side-take { white-space: normal; text-align: left; justify-content: flex-start; }
+.side-block { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; border-left: 2px solid transparent; }
+.side-block > :not(.side-row) { margin-left: 6px; }
+.side-block[aria-current] { border-left-color: var(--grass); background: var(--raised); padding-bottom: 8px; }
+.side-choice { display: grid; gap: 4px; }
+.side .ed-row button { min-height: 28px; padding: 3px 9px; }
+.cap-times { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cap-words { display: flex; flex-wrap: wrap; row-gap: 6px; }
+.cap-words > span { display: inline-flex; align-items: center; }
+.cap-words button { min-height: 26px; padding: 2px 7px; font-weight: 600; background: #3a4148; }
+.cap-words .cap-split { width: 14px; padding: 0; border: 0; background: linear-gradient(var(--dim), var(--dim)) center / 1px 60% no-repeat; }
+.cap-words .cap-split:hover:not(:disabled) { background: linear-gradient(var(--torch), var(--torch)) center / 3px 80% no-repeat; }
+.side input[type='color'] { width: 34px; height: 24px; padding: 1px; border: 1px solid var(--line); border-radius: var(--r); background: var(--ground); vertical-align: middle; }

@@ -3,7 +3,9 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import { clock, MAX_LANE, snap, trimEnd, trimStart } from './edit.ts'
 import type { Engine, Sound } from './engine.ts'
 import { soundName } from './types.ts'
-import type { Cue, OpenProject, Timeline } from './types.ts'
+import { effectName, paceName } from './panels/Pacing.tsx'
+import type { Range } from './pacing.ts'
+import type { Caption, Cue, OpenProject, Timeline, Word } from './types.ts'
 
 const GUTTER = 72
 const LANE = 30
@@ -17,6 +19,12 @@ type Grip = 'move' | 'start' | 'end'
 interface Props {
   project: OpenProject
   timeline: Timeline
+  /** As they are said now. */
+  words: Word[]
+  /** The part chosen for a cut, zoom or speed change. */
+  range: Range | null
+  openCaption: string | null
+  onCaption: (c: Caption) => void
   engine: Engine
   selected: ReadonlySet<string>
   snapping: boolean
@@ -70,7 +78,7 @@ const CueBlock = memo(function CueBlock({ cue, left, width, sound, failed, selec
   )
 })
 
-export function TimelineView({ project, timeline, engine, selected, snapping, onSelect, onPatch, onMuteVoice }: Props) {
+export function TimelineView({ project, timeline, words, range, openCaption, onCaption, engine, selected, snapping, onSelect, onPatch, onMuteVoice }: Props) {
   const { fps } = timeline
   const total = timeline.frames / fps
   const scroller = useRef<HTMLDivElement>(null)
@@ -78,14 +86,17 @@ export function TimelineView({ project, timeline, engine, selected, snapping, on
   const [room, setRoom] = useState(0)
   const [asked, setAsked] = useState<number | null>(null)            // null: fit the whole video
   const fit = Math.max(1, (room - GUTTER - 16) / total)
-  const zoom = asked === null ? fit : Math.max(fit, Math.min(MAX_ZOOM, asked))
+  const most = Math.max(MAX_ZOOM, fit * 4)                           // a very short video already fits at a high zoom
+  const zoom = asked === null ? fit : Math.max(fit, Math.min(most, asked))
   const width = total * zoom
+  const place = (a: number, b: number) => ({ left: (a / fps) * zoom, width: Math.max(2, ((b - a) / fps) * zoom) })
+  const remade = new Set(timeline.shots.filter(s => s.clean === (timeline.captions !== null)).map(s => Math.round((s.start / project.video.fps) * fps)))
   const keepAt = useRef<{ time: number; x: number } | null>(null)
   const dragging = useRef(false)
   const [guide, setGuide] = useState<number | null>(null)
 
-  const now = useRef({ timeline, zoom, selected, snapping, fit })
-  useLayoutEffect(() => { now.current = { timeline, zoom, selected, snapping, fit } })
+  const now = useRef({ timeline, zoom, selected, snapping, fit, most })
+  useLayoutEffect(() => { now.current = { timeline, zoom, selected, snapping, fit, most } })
 
   useLayoutEffect(() => {
     const el = scroller.current!
@@ -101,7 +112,7 @@ export function TimelineView({ project, timeline, engine, selected, snapping, on
     const px = now.current.zoom
     const at = x ?? Math.min(el.clientWidth, Math.max(GUTTER, engine.time * px + GUTTER - el.scrollLeft))
     keepAt.current = { time: (el.scrollLeft + at - GUTTER) / px, x: at }
-    setAsked(next <= now.current.fit * 1.001 ? null : Math.min(MAX_ZOOM, next))
+    setAsked(next <= now.current.fit * 1.001 ? null : Math.min(now.current.most, next))
   }, [engine])
 
   useLayoutEffect(() => {
@@ -193,9 +204,12 @@ export function TimelineView({ project, timeline, engine, selected, snapping, on
       if (grip === 'move') {
         const frames = Math.min(Math.max(d * fps, -firstFrame), before.frames - 1 - lastFrame)
         const lanes = Math.min(Math.max(Math.round((m.clientY - y0) / LANE), -topLane), MAX_LANE - bottomLane)
-        onPatch(ids, c => ({ frame: origin.get(c.id)!.frame + frames, lane: origin.get(c.id)!.lane + lanes }), key)
+        onPatch(ids, c => {
+          const o = origin.get(c.id)                                 // none: a redo during the drag brought this one back
+          return o ? { frame: o.frame + frames, lane: o.lane + lanes } : {}
+        }, key)
       } else if (seconds !== null) {
-        onPatch(ids, () => grip === 'start' ? trimStart(cue, seconds, d, fps) : trimEnd(seconds, d, natural), key)
+        onPatch(ids, () => grip === 'start' ? trimStart(cue, seconds, d, before) : trimEnd(seconds, d, natural), key)
       }
     }
     el.addEventListener('pointermove', move)
@@ -223,8 +237,8 @@ export function TimelineView({ project, timeline, engine, selected, snapping, on
             <span className="tl-gutter">Shots</span>
             <div className="tl-ruler">
               {marks.map(m => <span key={m} className="tl-mark num" style={{ left: m * zoom }}>{step >= 1 ? `${m}s` : m.toFixed(step < 0.5 ? 2 : 1)}</span>)}
-              {project.cuts.map((f, i) => (
-                <span key={f} className="tl-shot num" style={{ left: (f / fps) * zoom, width: (((project.cuts[i + 1] ?? timeline.frames) - f) / fps) * zoom }} title={`Shot ${i + 1}, starts at ${clock(f / fps)}`}>{i + 1}</span>
+              {project.cuts.map((f, i) => f < timeline.frames && (
+                <span key={f} className={`tl-shot num${remade.has(Math.round(f)) ? ' tl-remade' : ''}`} style={{ left: (f / fps) * zoom, width: (((project.cuts[i + 1] ?? timeline.frames) - f) / fps) * zoom }} title={`Shot ${i + 1}, starts at ${clock(f / fps)}${remade.has(Math.round(f)) ? ', new version' : ''}`}>{i + 1}</span>
               ))}
             </div>
           </div>
@@ -238,12 +252,23 @@ export function TimelineView({ project, timeline, engine, selected, snapping, on
             </span>
             <div className={`tl-strip${timeline.voice.mute ? ' tl-off' : ''}`} style={{ width }}>
               {base && <div style={{ width: base.buffer.duration * zoom }}><Wave peaks={base.peaks} className="tl-voicewave" /></div>}
-              {zoom >= WORDS_FROM && project.words.map((w, i) => {
-                const space = ((project.words[i + 1]?.s ?? w.e + 1) - w.s) * zoom
+              {zoom >= WORDS_FROM && words.map((w, i) => {
+                const space = ((words[i + 1]?.s ?? w.e + 1) - w.s) * zoom
                 return space > w.w.length * 5.5 && <span key={i} className="tl-word" style={{ left: w.s * zoom, width: space }}>{w.w}</span>
               })}
             </div>
           </div>
+          {timeline.captions && (
+            <div className="tl-captions" onPointerDown={scrub}>
+              <span className="tl-gutter" onPointerDown={e => e.stopPropagation()}>Captions</span>
+              <div className="tl-strip" style={{ width }}>
+                {timeline.captions.items.map(c => (
+                  <button key={c.id} type="button" tabIndex={-1} className="tl-caption" aria-pressed={openCaption === c.id} title={c.text}
+                    style={{ left: c.s * zoom, width: Math.max(3, (c.e - c.s) * zoom - 1) }} onPointerDown={e => e.stopPropagation()} onClick={() => onCaption(c)}>{c.text}</button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="tl-lanes" style={{ height: lanes * LANE }} onPointerDown={e => { onSelect(new Set()); scrub(e) }}>
             <span className="tl-gutter">Sounds</span>
             <div className="tl-cues" style={{ width }}>
@@ -255,12 +280,17 @@ export function TimelineView({ project, timeline, engine, selected, snapping, on
               {guide !== null && <span className="tl-guide" style={{ left: guide * zoom }} />}
             </div>
           </div>
+          <div className="tl-edits" style={{ width }} aria-hidden>
+            {timeline.effects.map(x => <span key={x.id} className="tl-effect" style={place(x.start, x.end)}>{effectName(x)}</span>)}
+            {timeline.pace.map(p => <span key={p.id} className={p.rate ? 'tl-speed' : 'tl-taken'} style={place(p.start, p.end)}>{paceName(p.rate)}</span>)}
+            {range && <span className="tl-range" style={place(range.start, range.end)} />}
+          </div>
           <div className="tl-head" ref={head} />
         </div>
       </div>
       <label className="tl-zoom">
         <span className="dim">Zoom</span>
-        <input type="range" min={0} max={1} step={0.01} value={Math.log(zoom / fit) / Math.log(MAX_ZOOM / fit)} onChange={e => zoomTo(fit * (MAX_ZOOM / fit) ** Number(e.target.value))} />
+        <input type="range" min={0} max={1} step={0.01} value={Math.log(zoom / fit) / Math.log(most / fit)} onChange={e => zoomTo(fit * (most / fit) ** Number(e.target.value))} />
         <button className="quiet" onClick={() => setAsked(null)}>Fit</button>
       </label>
     </section>

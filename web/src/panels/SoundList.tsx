@@ -27,14 +27,15 @@ export function SoundList({ label, rows, selectedKey, playingKey, addLabel, empt
   const [viewH, setViewH] = useState(400)
   const selected = selectedKey === null ? -1 : rows.findIndex(r => r.key === selectedKey)
 
+  const empty = rows.length === 0
   useLayoutEffect(() => {
     const el = box.current
-    if (!el) return
+    if (empty || !el) return
     setViewH(el.clientHeight)
     const ro = new ResizeObserver(() => setViewH(el.clientHeight))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
+  }, [empty])
 
   useEffect(() => {
     const el = box.current
@@ -56,7 +57,7 @@ export function SoundList({ label, rows, selectedKey, playingKey, addLabel, empt
     }
   }
 
-  if (rows.length === 0) return <p className="lib-empty dim">{emptyText}</p>
+  if (empty) return <p className="lib-empty dim">{emptyText}</p>
 
   const { start, end } = windowRange(scrollTop, viewH, ROW_H, rows.length)
   const keepFocus = (e: { preventDefault: () => void }) => { e.preventDefault(); box.current?.focus() }

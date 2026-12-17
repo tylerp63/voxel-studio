@@ -1,9 +1,14 @@
 import { api } from './api.ts'
+import { nextKept } from './pacing.ts'
 import type { Cue, OpenProject, Shape, Timeline } from './types.ts'
 
 const ENV_RATE = 100
 const HEADROOM = 4
 const FIRST_LOOK = 160
+/** Wait this long after an edit before asking for sounds, so a drag asks once and not at every step. */
+const SETTLE_MS = 80
+/** Sounds kept for undo, next to the ones in use. */
+const SPARE = 150
 
 /** sfx.py's _soft_limit, so the preview is as loud as the export. */
 export function softLimit(x: number): number {
@@ -24,7 +29,7 @@ export function peaksOf(x: Float32Array, buckets: number): Float32Array {
 }
 
 export interface Sound { buffer: AudioBuffer; peaks: Float32Array }
-type Entry = { state: 'loading' } | { state: 'ready'; sound: Sound } | { state: 'failed'; error: string }
+type Entry = { state: 'loading'; done: Promise<Sound | null> } | { state: 'ready'; sound: Sound } | { state: 'failed'; error: string }
 interface Playing { source: AudioBufferSourceNode; gain: GainNode }
 
 /**
@@ -47,6 +52,9 @@ export class Engine {
   private buses = new Map<number, GainNode>()
   private voice: AudioBufferSourceNode | null = null
   private soloSource: AudioBufferSourceNode | null = null
+  private asked = 0
+  private voiceAsked = 0
+  private settle = 0
 
   playing = false
   private startedAt = 0
@@ -71,10 +79,14 @@ export class Engine {
     for (const c of p.timeline.cues) this.load(c)
   }
 
+  /** Also after a line was said again: the server builds the new voice track. */
   async loadVoice(): Promise<void> {
     if (this.timeline.voice.kind === 'none') return
+    const mine = ++this.voiceAsked                          // a slow older answer must not replace a newer one
     const [data, speech] = await Promise.all([api.base(this.slug), api.speech(this.slug)])
+    if (mine !== this.voiceAsked) return
     const buffer = await this.ctx.decodeAudioData(data)
+    if (mine !== this.voiceAsked) return
     this.base = { buffer, peaks: peaksOf(buffer.getChannelData(0), 6000) }
     this.speech = Float32Array.from(speech)
     this.restart()
@@ -82,9 +94,11 @@ export class Engine {
   }
 
   dispose(): void {
+    this.voiceAsked++
     this.halt()
     this.stopSolo()
     clearTimeout(this.notifyTimer)
+    clearTimeout(this.settle)
     this.listeners.clear()
     this.tickers.clear()
     void this.ctx.close()
@@ -125,12 +139,13 @@ export class Engine {
   async play(): Promise<void> {
     if (this.playing) return
     await this.ctx.resume()
-    if (!this.playing) this.begin()
+    if (!this.playing && this.ctx.state !== 'closed') this.begin()
   }
 
   private begin(): void {
     this.stopSolo()
-    if (this.from >= this.duration - 0.01) this.from = 0
+    this.from = nextKept(this.timeline, this.from)
+    if (this.from >= this.duration - 0.01) this.from = nextKept(this.timeline, 0)
     this.playing = true
     this.startedAt = this.ctx.currentTime + 0.05
     this.startVoice()
@@ -157,9 +172,10 @@ export class Engine {
 
   async preview(c: Cue): Promise<void> {
     this.pause()
+    const asked = ++this.asked
     await this.ctx.resume()
-    const sound = this.sound(c) ?? (await this.load(c))
-    if (!sound || this.playing) return
+    const sound = await this.load(c)
+    if (!sound || this.playing || asked !== this.asked) return          // only the sound clicked last is heard
     this.stopSolo()
     this.solo.gain.value = c.level
     this.soloSource = new AudioBufferSourceNode(this.ctx, { buffer: sound.buffer })
@@ -177,7 +193,6 @@ export class Engine {
       const o = old.get(c.id)
       old.delete(c.id)
       if (o === c) continue
-      void this.load(c)
       if (!this.playing) continue
       const p = this.live.get(c.id)
       if (p && o && sameExceptLevel(o, c)) {
@@ -188,6 +203,8 @@ export class Engine {
       }
     }
     for (const id of old.keys()) this.stopCue(id)
+    clearTimeout(this.settle)
+    this.settle = window.setTimeout(() => this.loadMissing(), SETTLE_MS)
     if (before.voice !== next.voice) {
       this.voiceGain.gain.value = next.voice.mute ? 0 : next.voice.gain
       this.restart()                                      // muting the voice also stops the ducking
@@ -195,13 +212,24 @@ export class Engine {
   }
 
   // ---- inside
+  private loadMissing(): void {
+    const used = new Set(this.timeline.cues.map(shapeKey))
+    for (const c of this.timeline.cues) if (!this.cache.has(shapeKey(c))) void this.load(c)
+    let spare = this.cache.size - used.size - SPARE
+    for (const [key, e] of this.cache) {                    // oldest first
+      if (spare <= 0) break
+      if (used.has(key) || e.state === 'loading') continue
+      this.cache.delete(key)
+      spare--
+    }
+  }
+
   private load(c: Shape): Promise<Sound | null> {
     const key = shapeKey(c)
     const known = this.cache.get(key)
-    if (known && known.state !== 'failed') return Promise.resolve(this.sound(c))
-    this.cache.set(key, { state: 'loading' })
-    this.notify()
-    return api.cue(this.slug, c).then(b => this.ctx.decodeAudioData(b)).then(buffer => {
+    if (known?.state === 'ready') return Promise.resolve(known.sound)
+    if (known?.state === 'loading') return known.done
+    const done = api.cue(this.slug, c).then(b => this.ctx.decodeAudioData(b)).then(buffer => {
       const sound = { buffer, peaks: peaksOf(buffer.getChannelData(0), Math.min(FIRST_LOOK, Math.max(8, Math.round(buffer.duration * 60)))) }
       this.cache.set(key, { state: 'ready', sound })
       if (this.playing) for (const cue of this.timeline.cues) if (!this.live.has(cue.id) && shapeKey(cue) === key) this.startCue(cue)
@@ -212,6 +240,9 @@ export class Engine {
       this.notify()
       return null
     })
+    this.cache.set(key, { state: 'loading', done })
+    this.notify()
+    return done
   }
 
   private limiter(to: AudioNode): GainNode {
@@ -290,7 +321,9 @@ export class Engine {
   }
 
   private loop = () => {
-    if (this.time >= this.duration) return this.pause()
+    const on = nextKept(this.timeline, this.time)
+    if (on >= this.duration) return this.pause()
+    if (on > this.time) return this.seek(on)                  // over a cut. The export joins it without the short gap heard here
     this.tick()
     this.raf = requestAnimationFrame(this.loop)
   }

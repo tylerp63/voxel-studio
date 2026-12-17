@@ -3,37 +3,49 @@ import { api, ApiError } from './api.ts'
 import type { OpenProject, Timeline } from './types.ts'
 
 export type SaveState = { kind: 'saved'; timeline: Timeline } | { kind: 'saving' } | { kind: 'conflict' } | { kind: 'failed'; message: string }
+/** What is on disk: its tag and its content. */
+export interface OnDisk { etag: string; timeline: Timeline }
 
-/** Saves shortly after each change. `flush` saves now and gives the tag of what is on disk, or null when it could not save. */
+const text = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** Saves shortly after each change. `flush` saves now, with changes made meanwhile, and gives what is on disk, or null when it could not save. */
 export function useAutosave(project: OpenProject, now: Timeline) {
   const [state, setState] = useState<SaveState>({ kind: 'saved', timeline: project.timeline })
   const latest = useRef(now)
   const saved = useRef<Timeline | null>(project.timeline)
   const etag = useRef(project.etag)
+  const conflict = useRef(false)
   const queue = useRef<Promise<unknown>>(Promise.resolve())
 
-  const flush = useCallback((): Promise<string | null> => {
-    const run = queue.current.then(async () => {
-      const t = latest.current
-      if (t === saved.current) return etag.current
-      setState({ kind: 'saving' })
-      try {
-        etag.current = (await api.save(project.slug, t, etag.current)).etag
-        saved.current = t
-        setState({ kind: 'saved', timeline: t })
-        return etag.current
-      } catch (e) {
-        setState(e instanceof ApiError && e.status === 409 ? { kind: 'conflict' } : { kind: 'failed', message: e instanceof Error ? e.message : String(e) })
-        return null
-      }
-    })
+  const inTurn = useCallback(<T,>(work: () => Promise<T>): Promise<T> => {
+    const run = queue.current.then(work)
     queue.current = run
     return run
+  }, [])
+
+  const write = useCallback(async (): Promise<OnDisk | null> => {
+    try {
+      while (latest.current !== saved.current) {
+        const t = latest.current
+        setState({ kind: 'saving' })
+        etag.current = (await api.save(project.slug, t, etag.current)).etag
+        saved.current = t
+        conflict.current = false
+      }
+    } catch (e) {
+      conflict.current = e instanceof ApiError && e.status === 409
+      setState(conflict.current ? { kind: 'conflict' } : { kind: 'failed', message: text(e) })
+      return null
+    }
+    const timeline = latest.current
+    if (!conflict.current) setState(s => (s.kind === 'saved' && s.timeline === timeline ? s : { kind: 'saved', timeline }))
+    return { etag: etag.current, timeline }
   }, [project.slug])
+
+  const flush = useCallback(() => inTurn(write), [inTurn, write])
 
   useEffect(() => {
     latest.current = now
-    if (now === saved.current) return
     const timer = setTimeout(() => void flush(), 700)
     return () => clearTimeout(timer)
   }, [now, flush])
@@ -47,15 +59,16 @@ export function useAutosave(project: OpenProject, now: Timeline) {
   }, [])
 
   /** After a conflict: save over the other change. The server keeps a copy of it first. */
-  const keepMine = useCallback(async () => {
+  const keepMine = useCallback(() => inTurn(async () => {
+    if (!conflict.current) return                                  // a second click: the first one solved it
     try {
       etag.current = (await api.open(project.slug)).etag
-      saved.current = null
-      await flush()
     } catch (e) {
-      setState({ kind: 'failed', message: e instanceof Error ? e.message : String(e) })
+      return setState({ kind: 'failed', message: text(e) })
     }
-  }, [project.slug, flush])
+    saved.current = null
+    await write()
+  }), [project.slug, inTurn, write])
 
   // a change that still waits for its save is not saved yet
   const shown: SaveState = state.kind === 'saved' && state.timeline !== now ? { kind: 'saving' } : state

@@ -3,6 +3,7 @@ export type Source =
   | { kind: 'mc'; path: string }
   | { kind: 'el'; file: string; prompt: string }
   | { kind: 'clip'; file: string; label: string }
+  | { kind: 'upload'; file: string; label: string }
 
 /** Everything that changes how one sound is built. Same Shape, same audio. */
 export interface Shape {
@@ -11,7 +12,7 @@ export interface Shape {
   pitch: number
   /** Seconds skipped at the start of the sound. */
   offset: number
-  /** Seconds. null plays the sound to its natural end; longer than the sound loops it. */
+  /** Seconds. null plays the sound to its natural end; longer than the sound loops it, and offset is where in the loop it starts. */
   dur: number | null
   fadeIn: number
   fadeOut: number
@@ -23,7 +24,7 @@ export interface Cue extends Shape {
   id: string
   /** Start, in timeline frames (can be fractional). */
   frame: number
-  /** 0 to 1: how loud its loudest point is. */
+  /** 0 to 1: how loud its loudest point is. A sound from an old sound.py can be higher. */
   level: number
   /** 0 to 1: volume kept while the voice speaks. 1 means it does not duck. */
   duck: number
@@ -44,6 +45,76 @@ export interface Timeline {
   voice: Voice
   cues: Cue[]
   importedFrom: string | null
+  /** null: the captions already in the picture stay. */
+  captions: Captions | null
+  takes: Take[]
+  shots: Shot[]
+  effects: Effect[]
+  pace: Pace[]
+}
+
+export interface Word { w: string; s: number; e: number }
+
+/** Seconds on the timeline. Later captions win where two overlap. */
+export interface Caption {
+  id: string
+  s: number
+  e: number
+  text: string
+  color: string
+  /** Which words, from 0, take hotColor. */
+  hot: number[]
+  hotColor: string
+}
+
+/** Captions the Studio draws. They need the caption-free picture underneath. */
+export interface Captions {
+  /** Top of the text on the 1080x1920 frame. */
+  y: number
+  /** Screen pixels per Minecraft font pixel. */
+  size: number
+  items: Caption[]
+}
+
+/** One spoken line said again. */
+export interface Take {
+  line: number
+  text: string
+  file: string
+  start: number
+  end: number
+  at: number
+  clipStart: number
+  clipEnd: number
+  tempo: number
+  gain: number
+  words: Word[]
+}
+
+/** A shot rendered again. Frames of the finished video, end not included. */
+export interface Shot {
+  start: number
+  end: number
+  /** Rendered without captions. */
+  clean: boolean
+  file: string
+}
+
+/** Timeline frames, end not included. */
+export interface Effect {
+  id: string
+  kind: 'zoom' | 'shake'
+  start: number
+  end: number
+  amount: number
+}
+
+/** A part that is taken out (rate 0) or played at another speed. Timeline frames, end not included. */
+export interface Pace {
+  id: string
+  start: number
+  end: number
+  rate: number
 }
 
 export interface ProjectSummary {
@@ -65,8 +136,13 @@ export interface OpenProject {
   video: { width: number; height: number; fps: number; frames: number; seconds: number }
   /** Shot starts, in timeline frames. */
   cuts: number[]
-  /** Spoken words, in seconds. */
-  words: { w: string; s: number; e: number }[]
+  /** The originally recorded words, in seconds, each with its script line. */
+  words: (Word & { line: number | null })[]
+  /** The shots of the plan, in frames of the finished video. Empty when the plan no longer matches it. */
+  shots: { start: number; end: number; text: string }[]
+  /** What to start from when captions become editable. */
+  captions: Captions
+  hasClean: boolean
   /** sound.py was edited after the import. */
   sourceChanged: boolean
 }
@@ -76,8 +152,29 @@ export interface Sounds {
   mc: string[]
   /** File names of ElevenLabs effects already made, newest first. */
   el: string[]
+  /** MP3 and WAV files added by hand, newest first. Shared by every video. */
+  uploads: { file: string; label: string }[]
   canGenerate: boolean
 }
+
+/** One spoken line and the room a new version of it has. Seconds. */
+export interface Line {
+  line: number
+  text: string
+  s: number
+  e: number
+  start: number
+  end: number
+  room: number
+  next: number
+  takes: NewTake[]
+}
+/** over: seconds it still runs past its room. */
+export interface NewTake { take: Take; over: number }
+export interface Lines { why: string | null; lines: Line[] }
+
+/** What a slow job is doing now. progress is 0 to 1, or null when it cannot be told. */
+export interface Step { note: string; progress: number | null }
 
 export interface ExportResult { name: string; path: string; megabytes: number }
 
@@ -88,6 +185,6 @@ export const DEFAULT_CUE: Omit<Cue, 'id' | 'frame' | 'lane' | 'source'> = {
 /** "block/anvil/land1.ogg" -> "anvil land1". */
 export function soundName(s: Source): string {
   if (s.kind === 'el') return s.prompt || s.file.replace(/(-[0-9a-f]{6,})?\.mp3$/, '').replaceAll('-', ' ')
-  if (s.kind === 'clip') return s.label || s.file
+  if (s.kind === 'upload' || s.kind === 'clip') return s.label || s.file
   return s.path.replace(/\.ogg$/, '').split('/').slice(-2).join(' ').replaceAll('_', ' ')
 }

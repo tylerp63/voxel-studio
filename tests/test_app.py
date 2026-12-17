@@ -1,11 +1,11 @@
 """The server as the browser uses it, on the smallest copy of a project that still works."""
-import json, shutil, subprocess, time
+import json, os, shutil, subprocess, time
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from studio import cues, importer, media, paths
+from studio import cues, importer, media, paths, store, uploads
 from studio.app import app
 from studio.paths import Project, sfx
 
@@ -16,6 +16,7 @@ SLUG = "tiny-test"
 def web(monkeypatch, tmp_path):
     """A two second project with one Minecraft sound, in a throwaway engine folder."""
     monkeypatch.setattr(paths, "ENGINE", tmp_path)
+    monkeypatch.setattr(store, "DATA", tmp_path / "data")
     p = Project(SLUG)
     (p.dir / "audio").mkdir(parents=True)
     p.video.parent.mkdir(parents=True)
@@ -120,6 +121,74 @@ def test_a_finished_mix_is_exported_unchanged(web):
 def test_the_preview_is_small_and_made_once(web):
     url = wait(web, web.post(f"/api/projects/{SLUG}/preview"))["result"]
     assert web.get(url, headers={"Range": "bytes=0-99"}).status_code == 206
-    f = media.preview(web.p)
+    t = cues.load(web.p)
+    f = media.preview(web.p, t)
     stamp = f.stat().st_mtime_ns
-    assert media.preview(web.p).stat().st_mtime_ns == stamp and media.probe(f)["width"] == 540
+    assert media.preview(web.p, t).stat().st_mtime_ns == stamp and media.probe(f)["width"] == 540
+
+
+def test_an_uploaded_wav_is_kept_once_and_can_be_placed(web, monkeypatch):
+    monkeypatch.setattr(sfx, "decode", lambda path, sr=48000: np.zeros(int(sr * 0.4)))
+    body = b"RIFFnot-really-but-the-decoder-is-stubbed-here!!"
+    first = web.post("/api/sounds/upload", params={"name": "Door Creak.wav"}, content=body, headers={"Content-Type": "application/octet-stream"})
+    assert first.status_code == 200, first.text
+    source = first.json()
+    assert source["kind"] == "upload" and source["label"] == "Door Creak.wav"
+    again = web.post("/api/sounds/upload", params={"name": "better-name.wav"}, content=body).json()
+    assert again["file"] == source["file"] and again["label"] == "better-name.wav"
+    listed = web.get("/api/sounds").json()["uploads"]
+    assert listed == [again]
+    assert web.get("/api/sounds/file", params={"kind": "upload", "path": source["file"]}).content == body
+    o = opened(web)
+    o["timeline"]["cues"][0]["source"] = source
+    saved = web.put(f"/api/projects/{SLUG}/timeline", json=o["timeline"], headers={"If-Match": o["etag"]})
+    assert saved.status_code == 200, saved.text
+    assert opened(web)["timeline"]["cues"][0]["source"]["kind"] == "upload"
+
+
+def test_a_bad_upload_is_refused(web, monkeypatch):
+    before = sorted(p.name for p in (paths.DATA / "uploads").glob("*")) if (paths.DATA / "uploads").is_dir() else []
+    monkeypatch.setattr(uploads, "MAX_BYTES", 40)
+    assert web.post("/api/sounds/upload", params={"name": "notes.txt"}, content=b"not-a-wav-file-name-is-what-matters").status_code == 400
+    assert web.post("/api/sounds/upload", params={"name": "big.wav"}, content=b"x" * 41).status_code == 400
+    monkeypatch.setattr(sfx, "decode", lambda path, sr=48000: (_ for _ in ()).throw(RuntimeError("no")))
+    assert web.post("/api/sounds/upload", params={"name": "bad.mp3"}, content=b"not-audio-bytes-that-are-long-enough!!").status_code == 400
+    monkeypatch.setattr(sfx, "decode", lambda path, sr=48000: np.zeros(sr * 61))
+    assert web.post("/api/sounds/upload", params={"name": "long.wav"}, content=b"not-audio-bytes-that-are-long-enough!!").status_code == 400
+    after = sorted(p.name for p in (paths.DATA / "uploads").glob("*")) if (paths.DATA / "uploads").is_dir() else []
+    assert after == before
+    assert web.get("/api/sounds/file", params={"kind": "upload", "path": "../names.json"}).status_code == 404
+
+
+def test_a_saved_key_is_used_and_not_printed(monkeypatch, tmp_path, capsys):
+    vault = tmp_path / "OpenBot" / "agent-api-keys" / ".vault" / "agent"
+    vault.mkdir(parents=True)
+    (vault / "ELEVENLABS_API_KEY").write_text("test-key-value\n", encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    from studio.keyfile import load_elevenlabs_key
+    assert load_elevenlabs_key() and os.environ["ELEVENLABS_API_KEY"] == "test-key-value"
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "already-set")
+    assert load_elevenlabs_key() and os.environ["ELEVENLABS_API_KEY"] == "already-set"
+    captured = capsys.readouterr()
+    assert "test-key-value" not in captured.out + captured.err
+
+
+def test_hours_of_sound_are_refused_without_decoding_them(web, monkeypatch, tmp_path):
+    f = tmp_path / "long.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "600", "-b:a", "8k", str(f)], check=True)
+    monkeypatch.setattr(sfx, "decode", lambda *a: pytest.fail("decoded"))
+    r = web.post("/api/sounds/upload", params={"name": "long.mp3"}, content=f.read_bytes())
+    assert r.status_code == 400 and "60 seconds" in r.json()["error"]
+
+
+@pytest.mark.parametrize("saved", [b"\xef\xbb\xbfkey-1\r\n", b"key-1"])
+def test_a_key_file_saved_by_notepad_works_and_an_unreadable_one_is_skipped(monkeypatch, tmp_path, saved):
+    from studio.keyfile import load_elevenlabs_key
+    for name, data in (("a", b"\xff\xfek\x00"), ("b", saved)):
+        f = tmp_path / "OpenBot/agent-api-keys/.vault" / name / "ELEVENLABS_API_KEY"
+        f.parent.mkdir(parents=True)
+        f.write_bytes(data)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "")
+    assert load_elevenlabs_key() and os.environ["ELEVENLABS_API_KEY"] == "key-1"

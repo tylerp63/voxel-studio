@@ -3,12 +3,13 @@ import type { KeyboardEvent } from 'react'
 import { api } from '../api.ts'
 import type { Sounds, Source } from '../types.ts'
 import { SoundList } from './SoundList.tsx'
-import { categoryCounts, elRow, mcRow, parseNumber, searchRows } from './logic.ts'
+import { categoryCounts, elRow, mcRow, parseNumber, searchRows, uploadRow } from './logic.ts'
 import type { SoundRow } from './logic.ts'
 import { usePreview } from './usePreview.ts'
 import './panels.css'
 
-type Tab = 'mc' | 'el'
+type Tab = 'mc' | 'el' | 'up'
+const TABS = [['mc', 'Minecraft'], ['el', 'Made with AI'], ['up', 'Your files']] as const
 type Load = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: Sounds }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.')
@@ -24,6 +25,11 @@ export function SoundLibrary({ swapping, onPick, onCancelSwap }: {
   const [category, setCategory] = useState('')
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const preview = usePreview()
+  const tabNow = useRef<Tab | null>(tab)                             // null: the library is closed
+  useEffect(() => {
+    tabNow.current = tab
+    return () => { tabNow.current = null }
+  }, [tab])
 
   const [attempt, setAttempt] = useState(0)
 
@@ -41,6 +47,7 @@ export function SoundLibrary({ swapping, onPick, onCancelSwap }: {
   const data = load.status === 'ready' ? load.data : null
   const mcRows = useMemo(() => (data ? data.mc.map(mcRow) : []), [data])
   const elRows = useMemo(() => (data ? data.el.map(elRow) : []), [data])
+  const uploadRows = useMemo(() => (data ? (data.uploads ?? []).map(u => uploadRow(u.file, u.label)) : []), [data])
   const found = useMemo(() => searchRows(mcRows, query), [mcRows, query])
   const counts = useMemo(() => categoryCounts(found), [found])
   const shown = useMemo(() => (category ? found.filter(r => r.category === category) : found), [found, category])
@@ -57,19 +64,31 @@ export function SoundLibrary({ swapping, onPick, onCancelSwap }: {
     setTab(next)
   }
   function onTabKey(e: KeyboardEvent) {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    const dir = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+    if (!dir) return
     e.preventDefault()
     e.stopPropagation()
-    switchTab(tab === 'mc' ? 'el' : 'mc')
-    requestAnimationFrame(() => document.getElementById(`lib-tab-${tab === 'mc' ? 'el' : 'mc'}`)?.focus())
+    const next = TABS[(TABS.findIndex(([id]) => id === tab) + dir + TABS.length) % TABS.length][0]
+    switchTab(next)
+    requestAnimationFrame(() => document.getElementById(`lib-tab-${next}`)?.focus())
   }
 
   async function made(source: Source) {
     if (source.kind !== 'el') return
     const row: SoundRow = { ...elRow(source.file), source }
     try { setLoad({ status: 'ready', data: await api.sounds() }) } catch { /* keep the old list */ }
+    if (tabNow.current !== 'el') return
     setSelectedKey(row.key)
     preview.play(row.key, source)
+  }
+
+  async function uploaded(source: Source) {
+    if (source.kind !== 'upload') return
+    const row = uploadRow(source.file, source.label)
+    try { setLoad({ status: 'ready', data: await api.sounds() }) } catch { /* keep the old list */ }
+    if (tabNow.current !== 'up') return
+    setSelectedKey(row.key)
+    preview.play(row.key, row.source)
   }
 
   return (
@@ -81,7 +100,7 @@ export function SoundLibrary({ swapping, onPick, onCancelSwap }: {
         </div>
       )}
       <div className="lib-tabs" role="tablist" aria-label="Sound source" onKeyDown={onTabKey}>
-        {([['mc', 'Minecraft'], ['el', 'Made with AI']] as const).map(([id, text]) => (
+        {TABS.map(([id, text]) => (
           <button
             key={id}
             id={`lib-tab-${id}`}
@@ -137,11 +156,11 @@ export function SoundLibrary({ swapping, onPick, onCancelSwap }: {
         </>
       )}
 
+      {/* stays alive on the other tab, so a sound being made is never asked for twice */}
+      {data?.canGenerate && <div hidden={tab !== 'el'}><MakeSound onMade={made} /></div>}
       {data && tab === 'el' && (
         <>
-          {data.canGenerate
-            ? <MakeSound onMade={made} />
-            : <p className="lib-note dim">ElevenLabs is not connected. Sounds made earlier still work.</p>}
+          {!data.canGenerate && <p className="lib-note dim">ElevenLabs is not connected. Sounds made earlier still work.</p>}
           <SoundList
             label="Sounds made with AI"
             rows={elRows}
@@ -155,8 +174,77 @@ export function SoundLibrary({ swapping, onPick, onCancelSwap }: {
           />
         </>
       )}
+
+      {data && <div hidden={tab !== 'up'}><UploadSound onUploaded={uploaded} /></div>}
+      {data && tab === 'up' && (
+        <SoundList
+          label="Your files"
+          rows={uploadRows}
+          selectedKey={selectedKey}
+          playingKey={preview.playing}
+          addLabel={addLabel}
+          emptyText="No files yet. Upload an MP3 or WAV."
+          onSelect={select}
+          onToggle={toggle}
+          onAdd={add}
+        />
+      )}
       {preview.failed && <p className="lib-note error" role="alert">That sound could not be played.</p>}
     </section>
+  )
+}
+
+function UploadSound({ onUploaded }: { onUploaded: (source: Source) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function chosen(file: File | undefined) {
+    if (!file) return
+    const ext = file.name.split('.').pop()?.toLowerCase()
+    if (ext !== 'mp3' && ext !== 'wav') {
+      setError('Upload an MP3 or WAV file.')
+      return
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setError('That file is over 20 MB.')
+      return
+    }
+    if (file.size < 32) {
+      setError('That file is empty.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      onUploaded(await api.upload(file))
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+      if (input.current) input.current.value = ''
+    }
+  }
+
+  return (
+    <form className="lib-make" onSubmit={e => e.preventDefault()}>
+      <p className="dim">Add an MP3 or WAV you already have, including a download from ElevenLabs. It is kept here and can be used on any video.</p>
+      <input
+        ref={input}
+        type="file"
+        accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav"
+        aria-label="MP3 or WAV file"
+        disabled={busy}
+        onChange={e => void chosen(e.target.files?.[0])}
+      />
+      {busy && (
+        <div role="status" className="lib-progress">
+          <span>Checking the file...</span>
+          <span className="lib-bar" aria-hidden="true"><span /></span>
+        </div>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+    </form>
   )
 }
 

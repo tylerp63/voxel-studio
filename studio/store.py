@@ -44,12 +44,13 @@ def first(p: Project) -> bytes:
 
 def save(p: Project, t: cues.Timeline, expected: str) -> str:
     with _lock:
-        now = p.timeline.read_bytes() if p.timeline.exists() else b""
+        if not p.timeline.is_file():
+            raise NotFound("this project has not been opened yet")
+        now = p.timeline.read_bytes()
         if cues.etag(now) != expected:
             raise Conflict("this project was changed somewhere else since you opened it")
         data = cues.dumps(t)
-        if now:
-            remember(p, now)
+        remember(p, now)
         remember(p, data)
         cues.write_atomic(p.timeline, data)
         return cues.etag(data)
