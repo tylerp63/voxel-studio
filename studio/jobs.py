@@ -54,3 +54,25 @@ def done(result) -> dict:
 def get(job_id: int) -> dict | None:
     j = _jobs.get(job_id)
     return dict(j) if j else None
+
+
+def board() -> list[dict]:
+    """What the home screen shows. The spoken line and the finished file stay off this list."""
+    with _lock:
+        rows = [dict(j) for j in _jobs.values()]
+    rows.sort(key=lambda j: j["id"], reverse=True)
+    return [{"id": j["id"], "name": _name(j["key"]), "state": j["state"], "note": j["note"], "progress": j["progress"], "error": j["error"]} for j in rows[:40]]
+
+
+def _name(key: str) -> str:
+    kind, _, rest = key.partition(" ")
+    names = {
+        "preview": "Preview", "shot": "Shot render", "clean": "Caption-free picture", "check": "Quick test",
+        "export": "Export", "speak": "New voice line", "generate": "New sound",
+        "youtube-auth": "YouTube sign-in", "youtube": "YouTube private draft",
+    }
+    title = names.get(kind, "Task")
+    bit = rest.split(" ", 1)[0]
+    if kind in ("preview", "generate", "youtube-auth") or not bit:
+        return title
+    return f"{title}: {bit}"

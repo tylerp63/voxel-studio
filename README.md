@@ -28,6 +28,12 @@ The home screen has two starter channels. Their names, topics, voice notes and l
 
 **YouTube draft**, in an open short, uploads the newest exported video as a private draft. If nothing has been exported, it uses the finished video already on disk. It cannot post publicly. Sign-in uses the YouTube uploader already on this computer (`automation/youtube_upload.py`). Each channel keeps its own sign-in. The saved sign-in is never shown.
 
+## Ideas and the queue
+
+The home screen keeps a list of one-line ideas. Put one on a day this week and it stays there. That calendar does not start a Minecraft render.
+
+The queue shows exports, shot renders, new voice lines and private YouTube drafts. Only one of those runs at a time.
+
 ## The tabs
 
 - **Captions:** change the words, times, colours, size and height. The first time, a project may need a picture without captions, which the engine renders once.

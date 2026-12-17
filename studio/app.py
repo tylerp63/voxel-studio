@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import numpy as np
 
-from . import captions, channels, cues, importer, jobs, media, picture, shots, store, uploads, voice
+from . import captions, channels, cues, ideas, importer, jobs, media, picture, shots, store, uploads, voice
 from .keyfile import load_elevenlabs_key
 from .paths import DATA, HOME, NotFound, inside, project, projects, sfx
 
@@ -50,6 +50,7 @@ app.add_exception_handler(shots.CannotRender, problem(422))
 app.add_exception_handler(voice.CannotSpeak, problem(422))
 app.add_exception_handler(channels.NeedYes, problem(400))
 app.add_exception_handler(channels.NotReady, problem(422))
+app.add_exception_handler(ideas.NotReady, problem(422))
 app.add_exception_handler(ValidationError, lambda _r, e: JSONResponse({"error": f"this project's timeline is damaged: {e.errors()[0]['msg']}"}, 422))
 
 
@@ -94,6 +95,27 @@ def youtube_draft(slug: str, account: Annotated[str, StringConstraints(strip_whi
         raise channels.NeedYes("This uploads a private YouTube draft and was not confirmed.")
     p = project(slug)
     return jobs.start(f"youtube {slug} {account} {title}", lambda: channels.send_private(p, account, title))
+
+
+@app.get("/api/ideas")
+def list_ideas():
+    return ideas.listed()
+
+
+@app.post("/api/ideas")
+def add_idea(line: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=140), Body()], channel: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40), Body()]):
+    return ideas.add(line, channel)
+
+
+@app.put("/api/ideas/{idea_id}")
+def save_idea(idea_id: str, line: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=140), Body()], channel: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40), Body()], day: Annotated[str | None, Body()] = None, note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=400), Body()] = ""):
+    return ideas.save(idea_id, line, channel, day, note)
+
+
+@app.delete("/api/ideas/{idea_id}")
+def delete_idea(idea_id: str):
+    ideas.remove(idea_id)
+    return {"ok": True}
 
 
 @app.get("/api/projects")
@@ -320,6 +342,11 @@ def show_exports(slug: str):
         raise NotFound("nothing has been exported yet")
     os.startfile(d)
     return {"ok": True}
+
+
+@app.get("/api/jobs")
+def job_board():
+    return jobs.board()
 
 
 @app.get("/api/jobs/{job_id}")

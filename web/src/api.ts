@@ -94,6 +94,30 @@ export const api = {
   /** Uploads a private draft. Only call it after the user pressed the button that says so. */
   youtube: (slug: string, account: string, title: string, onStep: (s: Step) => void) =>
     job<{ link: string; file: string; kind: string; warning: string | null }>(`${at(slug)}/youtube`, body({ account, title, confirmed: true }), onStep),
+
+  ideas: () => json<Idea[]>('/api/ideas'),
+  addIdea: (line: string, channel: string) => json<Idea>('/api/ideas', { method: 'POST', ...body({ line, channel }) }),
+  saveIdea: (idea: Idea) => json<Idea>(`/api/ideas/${encodeURIComponent(idea.id)}`, { method: 'PUT', ...body({ line: idea.line, channel: idea.channel, day: idea.day, note: idea.note }) }),
+  removeIdea: (id: string) => json<{ ok: boolean }>(`/api/ideas/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  queue: () => json<QueueJob[]>('/api/jobs'),
+}
+
+export interface Idea {
+  id: string
+  line: string
+  channel: string
+  day: string | null
+  note: string
+  warning: string | null
+}
+
+export interface QueueJob {
+  id: number
+  name: string
+  state: 'waiting' | 'running' | 'done' | 'failed'
+  note: string
+  progress: number | null
+  error: string | null
 }
 
 export interface Channel {

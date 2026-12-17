@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from './api.ts'
 import { Editor } from './Editor.tsx'
 import { Channels } from './panels/Channels.tsx'
+import { Plan } from './panels/Plan.tsx'
 import { ProjectPicker } from './panels/ProjectPicker.tsx'
 import type { OpenProject } from './types.ts'
 
@@ -51,6 +52,7 @@ export function App() {
       </header>
       {error && <p role="alert" className="app-alert error">{error}</p>}
       <Channels />
+      <Plan />
       <ProjectPicker onOpen={slug => void open(slug)} opening={opening} />
     </main>
   )

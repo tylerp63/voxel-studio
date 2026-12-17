@@ -1,11 +1,12 @@
 """The server as the browser uses it, on the smallest copy of a project that still works."""
-import json, os, shutil, subprocess, time
+import json, os, shutil, subprocess, threading, time
+from datetime import date
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from studio import channels, cues, importer, media, paths, store, uploads
+from studio import channels, cues, ideas, importer, jobs, media, paths, store, uploads
 from studio.app import app
 from studio.paths import Project, sfx
 
@@ -16,7 +17,10 @@ SLUG = "tiny-test"
 def web(monkeypatch, tmp_path):
     """A two second project with one Minecraft sound, in a throwaway engine folder."""
     monkeypatch.setattr(paths, "ENGINE", tmp_path)
-    monkeypatch.setattr(store, "DATA", tmp_path / "data")
+    data = tmp_path / "data"
+    monkeypatch.setattr(paths, "DATA", data)
+    monkeypatch.setattr(store, "DATA", data)
+    monkeypatch.setattr(channels, "DATA", data)
     p = Project(SLUG)
     (p.dir / "audio").mkdir(parents=True)
     p.video.parent.mkdir(parents=True)
@@ -227,3 +231,53 @@ def test_a_private_draft_uses_the_export_and_records_the_title(web, monkeypatch,
     assert seen["args"][seen["args"].index("--privacy") + 1] == "private"
     assert "--confirm-public" not in seen["args"]
     assert channels.warning("channel-1", "Hello there")
+
+
+def test_an_idea_can_be_saved_on_a_day_and_does_not_start_work(web, monkeypatch):
+    monkeypatch.setattr(jobs, "start", lambda *a, **k: pytest.fail("an idea must not start a job"))
+    made = web.post("/api/ideas", json={"line": "The well was empty.", "channel": "channel-1"}).json()
+    assert made["id"] == "idea-1" and made["day"] is None and made["warning"] is None
+    day = date.today().isoformat()
+    saved = web.put(f"/api/ideas/{made['id']}", json={"line": "The well was empty.", "channel": "channel-1", "day": day, "note": "Open on the well."}).json()
+    assert saved["day"] == day and saved["note"] == "Open on the well."
+    assert web.get("/api/ideas").json()[0]["day"] == day
+    assert web.delete(f"/api/ideas/{made['id']}").status_code == 200
+    assert web.get("/api/ideas").json() == []
+
+
+def test_a_repeated_idea_is_warned_and_a_bad_day_is_refused(web):
+    web.put("/api/channels/channel-1", json={"name": "Night Tales", "topic": "Stories", "voice": "Quiet", "look": "Night", "hooks": ["The well was empty."]})
+    first = web.post("/api/ideas", json={"line": "The well was empty.", "channel": "channel-1"}).json()
+    assert "opening line" in first["warning"]
+    second = web.post("/api/ideas", json={"line": "The well was empty.", "channel": "channel-2"}).json()
+    twin = web.put(f"/api/ideas/{second['id']}", json={"line": "The well was empty.", "channel": "channel-1", "day": None, "note": ""}).json()
+    assert "already has this idea" in twin["warning"]
+    refused = web.put(f"/api/ideas/{first['id']}", json={"line": "The well was empty.", "channel": "channel-1", "day": "tomorrow", "note": ""})
+    assert refused.status_code == 422
+    monkeypatch_max = ideas.MAX
+    ideas.MAX = 1
+    try:
+        full = web.post("/api/ideas", json={"line": "One more.", "channel": "channel-2"})
+        assert full.status_code == 422 and "holds" in full.json()["error"]
+    finally:
+        ideas.MAX = monkeypatch_max
+
+
+def test_the_queue_names_the_job_and_keeps_the_next_one_waiting(web):
+    gate = threading.Event()
+    first = jobs.start("export held", lambda: gate.wait(5) or "done")
+    second = jobs.start("shot other 0 False", lambda: "later")
+    try:
+        rows = {row["id"]: row for row in web.get("/api/jobs").json()}
+        assert rows[first["id"]]["state"] in ("waiting", "running")
+        assert rows[second["id"]]["state"] == "waiting"
+        assert rows[first["id"]]["name"] == "Export: held"
+        assert rows[second["id"]]["name"] == "Shot render: other"
+        assert "result" not in rows[first["id"]] and "key" not in rows[first["id"]]
+    finally:
+        gate.set()
+        for _ in range(100):
+            if jobs.get(second["id"])["state"] in ("done", "failed"):
+                return
+            time.sleep(0.05)
+        raise AssertionError("the waiting job never ran")
