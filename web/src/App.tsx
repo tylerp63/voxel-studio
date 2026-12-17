@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api.ts'
 import { Editor } from './Editor.tsx'
+import { Channels } from './panels/Channels.tsx'
 import { ProjectPicker } from './panels/ProjectPicker.tsx'
 import type { OpenProject } from './types.ts'
 
@@ -49,6 +50,7 @@ export function App() {
         <p className="dim">Pick a short to change its sounds, captions, voice lines and pacing. Your originals are never changed.</p>
       </header>
       {error && <p role="alert" className="app-alert error">{error}</p>}
+      <Channels />
       <ProjectPicker onOpen={slug => void open(slug)} opening={opening} />
     </main>
   )

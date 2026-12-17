@@ -84,4 +84,27 @@ export const api = {
   /** Costs ElevenLabs credits. Only call it after the user pressed a button that says so. */
   generate: (prompt: string, seconds: number) =>
     job<Source>('/api/sounds/generate', body({ prompt, seconds, confirmed: true })),
+
+  channels: () => json<Channel[]>('/api/channels'),
+  saveChannel: (c: Channel) => json<Channel>(`/api/channels/${c.id}`, { method: 'PUT', ...body({ name: c.name, topic: c.topic, voice: c.voice, look: c.look, hooks: c.hooks }) }),
+  useSavedSignIn: (id: string) => json<Channel>(`/api/channels/${id}/use-saved`, { method: 'POST' }),
+  signIn: (id: string, onStep: (s: Step) => void) => job<string>(`/api/channels/${id}/sign-in`, {}, onStep),
+  youtubePreview: (slug: string, account: string, title: string) =>
+    json<{ file: string; kind: 'export' | 'original'; warning: string | null; signedIn: boolean }>(`${at(slug)}/youtube?account=${encodeURIComponent(account)}&title=${encodeURIComponent(title)}`),
+  /** Uploads a private draft. Only call it after the user pressed the button that says so. */
+  youtube: (slug: string, account: string, title: string, onStep: (s: Step) => void) =>
+    job<{ link: string; file: string; kind: string; warning: string | null }>(`${at(slug)}/youtube`, body({ account, title, confirmed: true }), onStep),
+}
+
+export interface Channel {
+  id: string
+  name: string
+  topic: string
+  voice: string
+  look: string
+  hooks: string[]
+  sent: string[]
+  signedIn: boolean
+  savedSignIn: boolean
+  canSignIn: boolean
 }

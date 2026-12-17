@@ -14,6 +14,15 @@
 .pick-note { font-size: 12px; }
 .pick-card[aria-busy='true'] { border-color: var(--grass); }
 
+.channels { padding: 8px 16px 0; display: flex; flex-direction: column; gap: 8px; }
+.channel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.channel { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.channel label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
+.channel select { min-height: 30px; border: 1px solid var(--line); border-radius: var(--r); background: var(--ground); }
+.channel .ed-row { display: flex; gap: 6px; }
+.channel .ed-row input { flex: 1; min-width: 0; }
+@media (max-width: 800px) { .channel-grid { grid-template-columns: 1fr; } }
+
 /* Sound library */
 .lib { display: flex; flex-direction: column; width: 290px; height: 100%; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); overflow: hidden; }
 .lib-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; background: var(--torch); color: #1d1405; }

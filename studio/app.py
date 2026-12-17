@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import numpy as np
 
-from . import captions, cues, importer, jobs, media, picture, shots, store, uploads, voice
+from . import captions, channels, cues, importer, jobs, media, picture, shots, store, uploads, voice
 from .keyfile import load_elevenlabs_key
 from .paths import DATA, HOME, NotFound, inside, project, projects, sfx
 
@@ -48,6 +48,8 @@ app.add_exception_handler(media.MediaError, problem(422))
 app.add_exception_handler(uploads.UploadRejected, problem(400))
 app.add_exception_handler(shots.CannotRender, problem(422))
 app.add_exception_handler(voice.CannotSpeak, problem(422))
+app.add_exception_handler(channels.NeedYes, problem(400))
+app.add_exception_handler(channels.NotReady, problem(422))
 app.add_exception_handler(ValidationError, lambda _r, e: JSONResponse({"error": f"this project's timeline is damaged: {e.errors()[0]['msg']}"}, 422))
 
 
@@ -57,6 +59,41 @@ def seconds_of(p) -> float | None:
         return media.probe(p.video)["seconds"]
     except (NotFound, media.MediaError):
         return None
+
+
+@app.get("/api/channels")
+def list_channels():
+    return channels.listed()
+
+
+@app.put("/api/channels/{account}")
+def save_channel(account: str, name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60), Body()], topic: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120), Body()], voice: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160), Body()], look: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160), Body()], hooks: Annotated[list[Annotated[str, StringConstraints(strip_whitespace=True, max_length=140)]], Body()]):
+    return channels.update(account, name, topic, voice, look, hooks)
+
+
+@app.post("/api/channels/{account}/use-saved")
+def use_saved_signin(account: str):
+    return channels.use_saved(account)
+
+
+@app.post("/api/channels/{account}/sign-in")
+def channel_sign_in(account: str):
+    return jobs.start(f"youtube-auth {account}", lambda: channels.sign_in(account))
+
+
+@app.get("/api/projects/{slug}/youtube")
+def youtube_preview(slug: str, account: Annotated[str, Query()], title: Annotated[str, Query()] = ""):
+    p = project(slug)
+    path, kind = channels.video_for(p)
+    return {"file": path.name, "kind": kind, "warning": channels.warning(account, title) if title.strip() else None, "signedIn": channels.one(account)["signedIn"]}
+
+
+@app.post("/api/projects/{slug}/youtube")
+def youtube_draft(slug: str, account: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40), Body()], title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100), Body()], confirmed: Annotated[bool, Body()] = False):
+    if not confirmed:
+        raise channels.NeedYes("This uploads a private YouTube draft and was not confirmed.")
+    p = project(slug)
+    return jobs.start(f"youtube {slug} {account} {title}", lambda: channels.send_private(p, account, title))
 
 
 @app.get("/api/projects")

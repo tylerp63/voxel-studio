@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from studio import cues, importer, media, paths, store, uploads
+from studio import channels, cues, importer, media, paths, store, uploads
 from studio.app import app
 from studio.paths import Project, sfx
 
@@ -192,3 +192,38 @@ def test_a_key_file_saved_by_notepad_works_and_an_unreadable_one_is_skipped(monk
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.setenv("ELEVENLABS_API_KEY", "")
     assert load_elevenlabs_key() and os.environ["ELEVENLABS_API_KEY"] == "key-1"
+
+
+def test_two_placeholders_can_be_renamed_and_remember_a_line(web):
+    rows = web.get("/api/channels").json()
+    assert [r["id"] for r in rows] == ["channel-1", "channel-2"]
+    assert rows[0]["signedIn"] is False
+    saved = web.put("/api/channels/channel-1", json={"name": "Night Tales", "topic": "Stories after dark", "voice": "Quiet", "look": "Night", "hooks": ["The well was empty."]}).json()
+    assert saved["name"] == "Night Tales" and saved["hooks"] == ["The well was empty."]
+    assert "token" not in json.dumps(saved).lower()
+
+
+def test_an_upload_does_nothing_until_it_is_confirmed(web, monkeypatch):
+    monkeypatch.setattr(channels, "_run", lambda args: pytest.fail(str(args)))
+    refused = web.post("/api/projects/tiny-test/youtube", json={"account": "channel-1", "title": "Hello", "confirmed": False})
+    assert refused.status_code == 400 and "not confirmed" in refused.json()["error"]
+
+
+def test_a_private_draft_uses_the_export_and_records_the_title(web, monkeypatch, tmp_path):
+    monkeypatch.setenv("SHORTS_UPLOADER_DIR", str(tmp_path))
+    (tmp_path / "token-channel-1.json").write_text("not-a-real-token", encoding="utf-8")
+    web.p.exports.mkdir(parents=True)
+    (web.p.exports / "cut.mp4").write_bytes(b"mp4")
+    seen = {}
+
+    def fake(args):
+        seen["args"] = args
+        return type("Result", (), {"returncode": 0, "stdout": "Uploaded as private: https://studio.youtube.com/video/abc/edit\n", "stderr": ""})()
+
+    monkeypatch.setattr(channels, "_run", fake)
+    job = wait(web, web.post("/api/projects/tiny-test/youtube", json={"account": "channel-1", "title": "Hello there", "confirmed": True}))
+    assert job["state"] == "done", job
+    assert job["result"]["link"].endswith("/abc/edit")
+    assert seen["args"][seen["args"].index("--privacy") + 1] == "private"
+    assert "--confirm-public" not in seen["args"]
+    assert channels.warning("channel-1", "Hello there")

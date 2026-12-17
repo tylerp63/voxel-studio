@@ -22,6 +22,12 @@ If it says the screens are not built, run `npm ci` and `npm run build` in the `w
 
 The engine is `../claude-shorts-skills/engines/minecraft`.
 
+## Channels
+
+The home screen has two starter channels. Their names, topics, voice notes and look can be changed there. Opening lines you type in are remembered so a later draft can warn you if the title repeats one.
+
+**YouTube draft**, in an open short, uploads the newest exported video as a private draft. If nothing has been exported, it uses the finished video already on disk. It cannot post publicly. Sign-in uses the YouTube uploader already on this computer (`automation/youtube_upload.py`). Each channel keeps its own sign-in. The saved sign-in is never shown.
+
 ## The tabs
 
 - **Captions:** change the words, times, colours, size and height. The first time, a project may need a picture without captions, which the engine renders once.
