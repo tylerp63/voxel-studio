@@ -14,7 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import numpy as np
 
-from . import captions, channels, cues, ideas, importer, jobs, media, picture, shots, store, tiktok, uploads, voice
+from . import batch, captions, channels, cues, ideas, importer, jobs, media, picture, shots, store, tiktok, uploads, voice
 from .keyfile import load_elevenlabs_key
 from .paths import DATA, HOME, NotFound, inside, project, projects, sfx
 
@@ -51,6 +51,7 @@ app.add_exception_handler(voice.CannotSpeak, problem(422))
 app.add_exception_handler(channels.NeedYes, problem(400))
 app.add_exception_handler(channels.NotReady, problem(422))
 app.add_exception_handler(ideas.NotReady, problem(422))
+app.add_exception_handler(batch.NotReady, problem(422))
 app.add_exception_handler(tiktok.NotReady, problem(422))
 app.add_exception_handler(ValidationError, lambda _r, e: JSONResponse({"error": f"this project's timeline is damaged: {e.errors()[0]['msg']}"}, 422))
 
@@ -421,6 +422,110 @@ def generate(prompt: Annotated[str, StringConstraints(strip_whitespace=True, min
         sfx.elevenlabs_sfx(prompt, duration_seconds=seconds)
         return {"kind": "el", "file": sfx.elevenlabs_cache_path(prompt, seconds).name, "prompt": prompt}
     return jobs.start(f"generate {seconds} {prompt}", work)
+
+
+
+
+# ---- batch: stories, styles, characters, downloads ----
+Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+
+
+@app.get("/api/batch/library")
+def batch_library():
+    return {"references": batch.references(), "styles": batch.styles(), "characters": batch.characters(), "writerReady": batch.writer_ready(), "maxVideos": batch.MAX_RUNS}
+
+
+@app.post("/api/batch/references")
+def batch_add_reference(kind: Annotated[str, Body()], label: Annotated[Short, Body()], value: Annotated[Short, Body()]):
+    return batch.add_reference(kind, label, value)
+
+
+@app.delete("/api/batch/references/{ref_id}")
+def batch_remove_reference(ref_id: str):
+    batch.remove_reference(ref_id)
+    return {}
+
+
+@app.post("/api/batch/characters")
+async def batch_add_character(request: Request, world: Annotated[str, Query()], name: Annotated[str, Query(min_length=1, max_length=60)], filename: Annotated[str, Query(min_length=1, max_length=240)]):
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > batch.CHARACTER_MAX:
+            raise batch.NotReady("A character file is up to 50 MB.")
+        raw.extend(chunk)
+    return await run_in_threadpool(batch.add_character, world, name, filename, bytes(raw))
+
+
+@app.delete("/api/batch/characters/{char_id}")
+def batch_remove_character(char_id: str):
+    batch.remove_character(char_id)
+    return {}
+
+
+@app.put("/api/batch/styles")
+def batch_save_style(name: Annotated[Short, Body()], world: Annotated[str, Body()], voice: Annotated[Short, Body()] = "", captions: Annotated[Short, Body()] = "", music: Annotated[Short, Body()] = "", characters: Annotated[list[str], Body()] = [], id: Annotated[str | None, Body()] = None):
+    return batch.save_style(id, name, world, voice, captions, music, characters)
+
+
+@app.delete("/api/batch/styles/{style_id}")
+def batch_remove_style(style_id: str):
+    batch.remove_style(style_id)
+    return {}
+
+
+@app.get("/api/batch")
+def batch_list():
+    return batch.batches()
+
+
+@app.post("/api/batch")
+def batch_create(mode: Annotated[str, Body()], stories: Annotated[list[Short], Body()], styles: Annotated[list[str], Body()], references: Annotated[list[str], Body()] = []):
+    return batch.create_batch(mode, stories, styles, references)
+
+
+@app.delete("/api/batch/{batch_id}")
+def batch_remove(batch_id: str):
+    batch.remove_batch(batch_id)
+    return {}
+
+
+@app.post("/api/batch/{batch_id}/write")
+def batch_write(batch_id: str):
+    batch.one(batch_id)
+    return jobs.start(f"batch-write {batch_id}", lambda: batch.write_scripts(batch_id))
+
+
+@app.put("/api/batch/{batch_id}/runs/{run_id}/script")
+def batch_edit(batch_id: str, run_id: str, script: Annotated[str, Body(max_length=4000)]):
+    return batch.edit_script(batch_id, run_id, script)
+
+
+@app.post("/api/batch/{batch_id}/runs/{run_id}/approve")
+def batch_approve(batch_id: str, run_id: str):
+    return batch.approve(batch_id, run_id)
+
+
+@app.post("/api/batch/{batch_id}/runs/{run_id}/link")
+def batch_link(batch_id: str, run_id: str, slug: Annotated[str, Body(embed=True)]):
+    return batch.link_project(batch_id, run_id, slug)
+
+
+@app.get("/api/downloads")
+def downloads_list():
+    return {"exports": batch.exports(), "folder": str(batch.downloads_dir())}
+
+
+@app.post("/api/downloads/save")
+def downloads_save(slugs: Annotated[list[str], Body()], zip: Annotated[bool, Body()] = False):
+    return (batch.zip_to_pc if zip else batch.save_to_pc)(slugs)
+
+
+@app.post("/api/downloads/show")
+def downloads_show():
+    folder = batch.downloads_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    os.startfile(folder)
+    return {}
 
 
 dist = HOME / "web/dist"
