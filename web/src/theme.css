@@ -1,0 +1,49 @@
+:root {
+  --ground: #15171a;
+  --panel: #1c1f23;
+  --raised: #262a2f;
+  --line: #31363c;
+  --text: #e9ebe6;
+  --dim: #9ba29d;
+  --grass: #8fd14f;
+  --grass-ink: #16210b;
+  --torch: #f2b34b;
+  --redstone: #f0655a;
+  --r: 4px;
+  --mono: 'Cascadia Mono', Consolas, monospace;
+  color-scheme: dark;
+  font: 14px/1.4 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  color: var(--text);
+  background: var(--ground);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+h1, h2, h3, p { margin: 0; font-weight: 600; }
+p { font-weight: 400; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 30px; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--r);
+  background: var(--raised); cursor: pointer; white-space: nowrap;
+}
+button:hover:not(:disabled) { border-color: #525a62; background: #2e3339; }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--grass); border-color: var(--grass); color: var(--grass-ink); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: #a3e065; border-color: #a3e065; }
+button.danger { color: var(--redstone); }
+button.quiet { background: transparent; border-color: transparent; }
+button[aria-pressed='true'] { border-color: var(--grass); color: var(--grass); }
+input[type='text'], input[type='search'], input[type='number'], textarea {
+  width: 100%; min-height: 30px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--ground);
+}
+input[type='range'] { width: 100%; accent-color: var(--grass); }
+:focus-visible { outline: 2px solid var(--grass); outline-offset: 1px; }
+.dim { color: var(--dim); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.error { color: var(--redstone); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #3b4147; border-radius: 5px; border: 2px solid var(--panel); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.home { max-width: 1080px; margin: 0 auto; padding: 40px 0; }
+.home header { padding: 0 16px 8px; }
+.home h1 { font-size: 24px; }

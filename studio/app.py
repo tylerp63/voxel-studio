@@ -198,8 +198,3 @@ def generate(prompt: Annotated[str, Body(min_length=3, max_length=450)], seconds
 dist = HOME / "web/dist"
 if dist.is_dir():
     app.mount("/", StaticFiles(directory=dist, html=True))
-
-
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
